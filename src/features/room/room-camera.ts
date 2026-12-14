@@ -70,7 +70,7 @@ function bounds(W: number, H: number, VW: number, VH: number, z: number) {
 }
 
 /** W·H: 방 한 칸 크기, VW·VH: 보이는 창 크기 (창이 방보다 크면 안 된다) */
-export function useRoomCamera(W: number, H: number, VW: number, VH: number) {
+export function useRoomCamera(W: number, H: number, VW: number, VH: number, locked = false) {
   const refX = (HOME_ROOM + 0.5) * W;
   const cx = useSharedValue(refX);
   // 창이 방보다 낮으면(넓은 화면) 바닥 쪽을 보여 준다
@@ -78,6 +78,8 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number) {
   const z = useSharedValue(1);
 
   const pan = usePanGesture({
+    // 공부·명상 중에는 방을 움직이지 않는다
+    enabled: !locked,
     minDistance: ROOM_CAMERA.dragStartPx,
     averageTouches: true,
     onBegin: () => {
@@ -105,6 +107,7 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number) {
   });
 
   const pinch = usePinchGesture({
+    enabled: !locked,
     onBegin: () => {
       'worklet';
       cancelAnimation(cx);
@@ -128,20 +131,24 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number) {
 
   const gesture = useSimultaneousGestures(pan, pinch);
 
-  /** 긴 방 x(px)가 화면 가운데에 오게 부드럽게 옮긴다 */
-  const glideTo = (x: number) => {
-    const b = bounds(W, H, VW, VH, z.get());
+  /**
+   * 긴 방 x(px)가 화면 가운데에 오게 부드럽게 옮긴다.
+   * zoom을 주면 그 배율로, y를 주면 그 높이(px)가 가운데에 오게 (방 밖은 보이지 않게 맞춘다)
+   */
+  const glideTo = (x: number, opts?: { zoom?: number; y?: number; ms?: number }) => {
+    const k = opts?.zoom ?? z.get();
+    const b = bounds(W, H, VW, VH, k);
+    const timing = { duration: opts?.ms ?? ROOM_CAMERA.glideMs, easing: Easing.inOut(Easing.cubic) };
     cancelAnimation(cx);
-    cx.set(
-      withTiming(clampTo(x, b.minX, b.maxX), {
-        duration: ROOM_CAMERA.glideMs,
-        easing: Easing.inOut(Easing.cubic),
-      }),
-    );
+    cancelAnimation(cy);
+    cx.set(withTiming(clampTo(x, b.minX, b.maxX), timing));
+    cy.set(withTiming(clampTo(opts?.y ?? cy.get(), b.minY, b.maxY), timing));
+    if (opts?.zoom !== undefined) z.set(withTiming(k, timing));
   };
 
   const camera: RoomCamera = { cx, cy, z, refX, W, H, VW, VH };
-  return { camera, gesture, glideTo };
+  // pinch: 고양이 쓰다듬기와 동시에 받을 수 있게 따로 넘긴다 (고양이 위에서도 두 손가락 확대)
+  return { camera, gesture, glideTo, pinch };
 }
 
 /** 층 하나(빠르기 factor)를 카메라에 맞춰 옮기는 스타일. 층 View는 왼쪽 위를 기준으로 커진다 */

@@ -1,9 +1,8 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MyCatButton } from '@/components/screen-header';
 import { TreatsBadge } from '@/components/treats-badge';
 import { ECONOMY } from '@/config/economy';
 import { currentFullness, type FoodKind, isFull, isHungry } from '@/features/food/fullness';
@@ -15,15 +14,33 @@ import { dailyFact } from '@/features/facts/fact-config';
 import { FactToast } from '@/features/facts/fact-toast';
 import { NoteSheet } from '@/features/facts/note-sheet';
 import { useFactToast } from '@/features/facts/use-fact-toast';
+import { focusRemainingMs } from '@/features/focus/focus-timer';
+import { STUDY_CAT, useDozing } from '@/features/focus/use-dozing';
+import { useMeditation, useMeditationRunner } from '@/features/rest/meditation-run';
+import { MEDITATION_DEV_SPEED } from '@/features/rest/meditation-setup';
 import { useCatTalk } from '@/features/talk/use-cat-talk';
 import { todayKey } from '@/utils/date';
 import type { Mood } from '@/features/cat/cat-layers';
-import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
+import { furnitureById, type FurnitureId, ownedCount, placedCount } from '@/features/furniture/catalog';
 import { useGameStore } from '@/store/game-store';
 
+import { CatMenu } from './cat-menu';
 import { FurniturePicker } from './furniture-picker';
-import { SLOT_DRAW_ORDER, type SlotId } from './room-layout';
+import { useRoomSheet } from './room-sheet';
+import {
+  BreakOverlay,
+  breakEndsAt,
+  FocusOverlay,
+  FocusResultCard,
+  MeditationOverlay,
+  MeditationResultCard,
+  NextRoundCard,
+  PomodoroResultCard,
+  SetupSheet,
+} from './room-activity';
+import { type SlotId } from './room-layout';
 import { RoomView } from './room-view';
+import { perchRoutes } from './perch-graph';
 import { useCatPerch } from './use-cat-perch';
 
 // 개발용: 표정 확인 버튼
@@ -42,6 +59,25 @@ const FOODS: { kind: FoodKind; label: string }[] = [
 ];
 
 const tap = haptic.select;
+
+/** 남은 시간 표시를 새로 그리는 간격(ms). 시간 계산과는 관계없다 */
+const TIMER_REFRESH_MS = 250;
+/** 쉬는 시간 1분 호흡의 들숨·날숨(초) */
+const BREAK_BREATH = { minutes: 1, inhaleSec: 4, exhaleSec: 6 };
+
+const GIVE_UP_MESSAGE = 'Give up? Your cat will be a little sad.';
+const GIVE_UP_ROUND_MESSAGE = 'Give up this round? Rounds you finished stay yours.';
+
+function confirmGiveUp(message: string, onConfirm: () => void) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(message)) onConfirm();
+    return;
+  }
+  Alert.alert(message, undefined, [
+    { text: 'Keep going', style: 'cancel' },
+    { text: 'Give up', style: 'destructive', onPress: onConfirm },
+  ]);
+}
 
 export function RoomScreen() {
   const insets = useSafeAreaInsets();
@@ -72,6 +108,9 @@ export function RoomScreen() {
   }, [eatingNow, playEat, onBehavior]);
 
   const [mood, setMood] = useState<Mood>('neutral');
+  // 밥그릇을 누르면 뜨는 밥 주기 메뉴, 포만감을 누를 때마다 카메라를 밥그릇으로
+  const [bowlMenu, setBowlMenu] = useState(false);
+  const [bowlFocus, setBowlFocus] = useState(0);
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   const [decorating, setDecorating] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<SlotId | null>(null);
@@ -80,11 +119,14 @@ export function RoomScreen() {
   // 가게의 'Place in room'으로 왔을 때: 그 가구를 놓을 자리를 고르는 중
   const { place } = useLocalSearchParams<{ place?: string }>();
   const pendingItem = furnitureById(place ?? '');
-  const pending = pendingItem && owned.includes(pendingItem.id) ? pendingItem : null;
+  // 남는 게 있을 때만 (다 놓였으면 가게에서 버튼이 막혀 있다)
+  const pending =
+    pendingItem && ownedCount(owned, pendingItem.id) > placedCount(placed, pendingItem.id) ? pendingItem : null;
   const clearPending = () => router.setParams({ place: undefined });
 
-  const towerSlots = SLOT_DRAW_ORDER.filter((id) => !!furnitureById(placed[id] ?? '')?.perch);
-  const { perch, togglePerch } = useCatPerch(towerSlots);
+  // 캣타워·선반: 바닥에서 이어진 곳만 오른다
+  const perchRouteMap = perchRoutes(placed);
+  const { perch, route: perchRoute, togglePerch } = useCatPerch(perchRouteMap);
   useEffect(() => {
     if (perch) onBehavior('perch');
   }, [perch, onBehavior]);
@@ -115,27 +157,132 @@ export function RoomScreen() {
       setDecorating(false);
       setSelectedSlot(null);
       if (pending) clearPending();
-    } else setDecorating(true);
+    } else {
+      setDecorating(true);
+      setBowlMenu(false);
+    }
   };
 
   const feed = (kind: FoodKind) => {
     if (feeding || !feedCat(kind)) return;
+    setBowlMenu(false);
     haptic.light();
     startFeeding(kind);
   };
 
-  // 표정: 밥 먹는 중 > 개발용 버튼 > 배고픔
+  // ── 방 안에서 공부·명상 ──
+  const focusSession = useGameStore((s) => s.focusSession);
+  const pomodoro = useGameStore((s) => s.pomodoro);
+  const focusResult = useGameStore((s) => s.focusResult);
+  const endFocus = useGameStore((s) => s.endFocus);
+  const clearFocusResult = useGameStore((s) => s.clearFocusResult);
+  const nextRound = useGameStore((s) => s.nextPomodoroRound);
+  const finishPomodoro = useGameStore((s) => s.finishPomodoro);
+  const clearPomodoro = useGameStore((s) => s.clearPomodoro);
+  const meditation = useMeditationRunner();
+  const medResult = useMeditation((s) => s.result);
+  const breakBreath = useMeditation((s) => s.breakBreath);
+  // 아래 탭(Study·Meditation)을 누르면 열리는 시작 시트. 이미 하는 중이면 열지 않는다
+  const requested = useRoomSheet((s) => s.sheet);
+  const closeSheet = useRoomSheet((s) => s.close);
+
+  // 타이머 표시 갱신 (공부 중이거나 쉬는 중일 때만)
+  const [clock, setClock] = useState(() => Date.now());
+  const ticking = focusSession !== null || pomodoro?.phase === 'break';
+  useEffect(() => {
+    if (!ticking) return;
+    const t = setInterval(() => setClock(Date.now()), TIMER_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [ticking]);
+
+  // 남은 시간이 절반 아래로 내려가면 공부하다 가끔 존다
+  const progress = focusSession ? 1 - focusRemainingMs(focusSession, clock) / (focusSession.minutes * 60_000) : 0;
+  const dozing = useDozing(focusSession !== null && progress >= STUDY_CAT.dozeFromProgress);
+
+  // 고양이가 책상에 앉아 있을 때의 표정 (공부 중·결과 확인 중). 책상에 없으면 null
+  const pomodoroDone = pomodoro ? pomodoro.results.filter((r) => r === 'done').length : 0;
+  const atDesk: Mood | null = focusSession
+    ? dozing
+      ? 'sleepy'
+      : 'neutral'
+    : pomodoro?.phase === 'next'
+      ? 'sad'
+      : pomodoro?.phase === 'finished'
+        ? pomodoroDone > 0
+          ? 'happy'
+          : 'sad'
+        : focusResult
+          ? focusResult.kind === 'done'
+            ? 'happy'
+            : 'sad'
+          : null;
+  const meditating = meditation.run !== null;
+  /** 방 위에 공부·명상 표시가 떠 있는지 (이때는 위쪽 줄과 아래 버튼을 숨긴다) */
+  const inActivity = focusSession !== null || pomodoro !== null || focusResult !== null || meditating || medResult !== null;
+
+  // 시작하면 꾸미기는 끈다 (시작한 그 렌더에서 바로)
+  const [wasActive, setWasActive] = useState(inActivity);
+  if (wasActive !== inActivity) {
+    setWasActive(inActivity);
+    if (inActivity) {
+      setDecorating(false);
+      setSelectedSlot(null);
+      setBowlMenu(false);
+    }
+  }
+
+  // 하는 중에 탭을 눌렀으면 시트 요청은 버린다 (끝난 뒤 갑자기 열리지 않게)
+  useEffect(() => {
+    if (inActivity && requested) closeSheet();
+  }, [inActivity, requested, closeSheet]);
+
+  // 방을 떠나면 명상은 그만둔 것으로 본다 (골골송이 다른 화면에서 계속 나지 않게)
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        if (useMeditation.getState().run) useMeditation.getState().stop('leave');
+      },
+      [],
+    ),
+  );
+
+  // 쉬는 시간: 시작할 때와 끝날 때 진동, 새 쉬는 시간이면 지난 호흡 기록을 지운다
+  const breakStartedAt = pomodoro?.phase === 'break' ? pomodoro.breakStartedAt : null;
+  useEffect(() => {
+    if (breakStartedAt === null || !pomodoro) return;
+    useMeditation.getState().clearBreakBreath();
+    if (Date.now() - breakStartedAt < 2000) haptic.success();
+    const wait = breakEndsAt(pomodoro) - Date.now();
+    if (wait <= 0) return;
+    const t = setTimeout(haptic.success, wait);
+    return () => clearTimeout(t);
+    // 쉬는 시간 하나에 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [breakStartedAt]);
+
+  const breatheInBreak = () => {
+    if (!pomodoro) return;
+    useMeditation.getState().start({
+      ...BREAK_BREATH,
+      speed: pomodoro.speed !== 1 ? MEDITATION_DEV_SPEED : 1,
+      fromBreak: true,
+    });
+  };
+
+  // 표정: 명상 > 밥 먹는 중 > 개발용 버튼 > 배고픔
   const eatingMood: Mood | null =
     feeding && (feeding.phase === 'eat' || feeding.phase === 'back')
       ? feeding.kind === 'snack'
         ? 'happy'
         : 'neutral'
       : null;
-  const shownMood: Mood = eatingMood ?? (mood !== 'neutral' ? mood : isHungry(fullness) ? 'sad' : 'neutral');
+  const shownMood: Mood = meditating
+    ? 'sleepy'
+    : (eatingMood ?? (mood !== 'neutral' ? mood : isHungry(fullness) ? 'sad' : 'neutral'));
 
   const { bubble, tap: tapCat } = useCatTalk({
     hungry: isHungry(fullness),
-    idleEnabled: !showDecorate && feeding === null,
+    idleEnabled: !showDecorate && feeding === null && !inActivity,
     onMeow: () => onBehavior('meow'),
   });
 
@@ -156,7 +303,7 @@ export function RoomScreen() {
             placed={placed}
             cat={cat}
             mood={shownMood}
-            perch={perch}
+            perch={perchRoute}
             feeding={feeding}
             bubble={bubble}
             onCatTap={tapCat}
@@ -170,6 +317,22 @@ export function RoomScreen() {
                   }
                 : null
             }
+            onBowlPress={() => {
+              tap();
+              setBowlMenu((o) => !o);
+            }}
+            bowlMenu={
+              bowlMenu ? (
+                <FeedMenu
+                  fullness={fullness}
+                  treats={treats}
+                  busy={feeding !== null}
+                  onFeed={feed}
+                  onClose={() => setBowlMenu(false)}
+                />
+              ) : null
+            }
+            bowlFocus={bowlFocus}
             decorating={showDecorate}
             pending={pending}
             selectedSlot={selectedSlot}
@@ -179,27 +342,38 @@ export function RoomScreen() {
               setSelectedSlot(null);
               tap();
             }}
+            atDesk={atDesk}
+            breakTime={
+              pomodoro?.phase === 'break' && !meditating ? (clock >= breakEndsAt(pomodoro) ? 'still' : 'stretch') : null
+            }
+            meditating={meditating}
+            breathLevel={meditation.level}
           />
         )}
 
-        {/* 위: 내 고양이 · 이름·애정도·포만감 · Treats (방 위에 겹쳐 띄운다) */}
+        {/* 위: 한 줄 상태바 (이름·포만감 | Treats). 방 위에 겹쳐 띄운다 */}
         <View
-          style={[styles.hud, { paddingTop: insets.top + 8 }]}
-          pointerEvents="box-none"
+          style={[styles.hud, { paddingTop: insets.top + 8 }, inActivity && styles.hidden]}
+          pointerEvents={inActivity ? 'none' : 'box-none'}
           onLayout={(e) => setHudHeight(e.nativeEvent.layout.height)}>
           <View style={styles.hudRow} pointerEvents="box-none">
-            <MyCatButton />
-            <View style={styles.statusPill}>
-              <View style={styles.nameRow}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {cat.name}
-                </Text>
-                <Text style={styles.affection} accessibilityLabel={`Affection ${cat.affection}`}>
-                  ♥ {cat.affection}
-                </Text>
+            <Pressable
+              style={styles.statusPill}
+              onPress={() => {
+                tap();
+                setBowlFocus((n) => n + 1);
+                setBowlMenu(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Feed"
+              accessibilityHint="Goes to the food bowl">
+              <Text style={styles.name} numberOfLines={1}>
+                {cat.name}
+              </Text>
+              <View style={styles.gauge}>
+                <FullnessGauge value={fullness} wide icon />
               </View>
-              <FullnessGauge value={fullness} wide />
-            </View>
+            </Pressable>
             <TreatsBadge />
           </View>
           {showDecorate && (
@@ -213,7 +387,50 @@ export function RoomScreen() {
           <FactToast toast={toast} onDismiss={dismiss} />
         </View>
 
-        {__DEV__ && devOpen && (
+        {/* 공부·명상 표시 (방 위에 겹친다) */}
+        {meditation.run ? (
+          <MeditationOverlay
+            phase={meditation.phase}
+            remainingMs={meditation.remainingMs}
+            topInset={insets.top}
+            onEnd={() => useMeditation.getState().stop('end')}
+          />
+        ) : medResult ? (
+          <MeditationResultCard
+            result={medResult}
+            topInset={insets.top}
+            onClose={() => useMeditation.getState().clearResult()}
+          />
+        ) : focusSession ? (
+          <FocusOverlay
+            session={focusSession}
+            pomodoro={pomodoro}
+            now={clock}
+            topInset={insets.top}
+            onGiveUp={() =>
+              confirmGiveUp(pomodoro ? GIVE_UP_ROUND_MESSAGE : GIVE_UP_MESSAGE, () => endFocus('gaveUp'))
+            }
+          />
+        ) : pomodoro?.phase === 'break' ? (
+          <BreakOverlay
+            run={pomodoro}
+            now={clock}
+            topInset={insets.top}
+            catName={cat.name || 'your cat'}
+            breathTreats={breakBreath}
+            onBreathe={breatheInBreak}
+            onNext={nextRound}
+            onFinish={finishPomodoro}
+          />
+        ) : pomodoro?.phase === 'finished' ? (
+          <PomodoroResultCard run={pomodoro} topInset={insets.top} onClose={clearPomodoro} />
+        ) : pomodoro ? (
+          <NextRoundCard run={pomodoro} topInset={insets.top} onNext={nextRound} onFinish={finishPomodoro} />
+        ) : focusResult ? (
+          <FocusResultCard result={focusResult} topInset={insets.top} onClose={clearFocusResult} />
+        ) : null}
+
+        {__DEV__ && devOpen && !inActivity && (
           <View style={styles.devRow}>
             {MOODS.map((m) => (
               <Pressable
@@ -223,7 +440,7 @@ export function RoomScreen() {
                 <Text style={[styles.devText, mood === m.id && styles.devTextOn]}>{m.label}</Text>
               </Pressable>
             ))}
-            {towerSlots.length > 0 && (
+            {perchRouteMap.size > 0 && (
               <Pressable onPress={togglePerch} style={[styles.devButton, perch && styles.devButtonOn]}>
                 <Text style={[styles.devText, perch && styles.devTextOn]}>타워</Text>
               </Pressable>
@@ -232,45 +449,18 @@ export function RoomScreen() {
         )}
       </View>
 
-      {/* 아래: 자주 쓰는 버튼 한 줄 */}
-      <View style={styles.bar}>
-        {FOODS.map(({ kind, label }) => {
-          const price = ECONOMY.foodPrice[kind];
-          const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
-          const disabled = feeding !== null || treats < price || full;
-          return (
-            <Pressable
-              key={kind}
-              onPress={() => feed(kind)}
-              disabled={disabled}
-              accessibilityRole="button"
-              accessibilityState={{ disabled }}
-              accessibilityLabel={`${label}, ${price} Treats`}
-              style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
-              <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>{full ? 'Full' : label}</Text>
-              <View style={styles.coin} />
-              <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
-            </Pressable>
-          );
-        })}
-        <Pressable
-          onPress={toggleDecorate}
-          accessibilityRole="button"
-          accessibilityState={{ selected: showDecorate }}
-          style={({ pressed }) => [styles.decorate, showDecorate && styles.decorateOn, pressed && styles.pressed]}>
-          <Text style={[styles.decorateText, showDecorate && styles.decorateTextOn]}>
-            {showDecorate ? 'Done' : 'Decorate'}
-          </Text>
-        </Pressable>
-        {__DEV__ && (
-          <Pressable
-            onPress={() => setDevOpen((o) => !o)}
-            accessibilityLabel="Developer options"
-            style={[styles.devToggle, devOpen && styles.devButtonOn]}>
-            <Text style={[styles.devText, devOpen && styles.devTextOn]}>⋯</Text>
-          </Pressable>
-        )}
-      </View>
+      {/* 오른쪽 아래: 고양이 얼굴 버튼 (친밀도 링, 누르면 메뉴) */}
+      {!inActivity && (
+        <CatMenu
+          hungry={isHungry(fullness)}
+          decorating={showDecorate}
+          onDecorate={toggleDecorate}
+          devOpen={devOpen}
+          onDev={() => setDevOpen((o) => !o)}
+        />
+      )}
+
+      <SetupSheet kind={inActivity ? null : requested} onClose={closeSheet} />
 
       <NoteSheet fact={noteFact} onClose={() => setNoteFact(null)} />
 
@@ -288,17 +478,76 @@ export function RoomScreen() {
   );
 }
 
+/** 밥그릇 위에 뜨는 밥 주기 메뉴 */
+function FeedMenu({
+  fullness,
+  treats,
+  busy,
+  onFeed,
+  onClose,
+}: {
+  fullness: number;
+  treats: number;
+  busy: boolean;
+  onFeed: (kind: FoodKind) => void;
+  onClose: () => void;
+}) {
+  return (
+    <View style={styles.feedMenu}>
+      {FOODS.map(({ kind, label }) => {
+        const price = ECONOMY.foodPrice[kind];
+        const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
+        const disabled = busy || treats < price || full;
+        return (
+          <Pressable
+            key={kind}
+            onPress={() => onFeed(kind)}
+            disabled={disabled}
+            accessibilityRole="button"
+            accessibilityState={{ disabled }}
+            accessibilityLabel={`${label}, ${price} Treats`}
+            style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
+            <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>{full ? 'Full' : label}</Text>
+            <View style={styles.coin} />
+            <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
+          </Pressable>
+        );
+      })}
+      <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={styles.feedClose}>
+        <Text style={styles.feedCloseText}>✕</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  feedMenu: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    padding: 6,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  feedClose: { paddingHorizontal: 4 },
+  feedCloseText: { fontSize: 14, color: '#999' },
   area: { flex: 1 },
   hud: { position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 12, gap: 6 },
   hudRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   statusPill: {
     flex: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    gap: 2,
-    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 20,
     backgroundColor: 'rgba(255,255,255,0.88)',
   },
   hint: {
@@ -313,36 +562,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.9)',
   },
   toastSpot: { position: 'absolute', left: 0, right: 0 },
-  bar: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#fff',
-    borderTopWidth: 1,
-    borderTopColor: '#EFE6DB',
-  },
-  nameRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  name: { flexShrink: 1, fontSize: 16, fontWeight: '800', color: '#3B2A22' },
-  affection: { fontSize: 14, fontWeight: '700', color: '#D9576B' },
-  decorate: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    justifyContent: 'center',
-    backgroundColor: '#F2EEE9',
-  },
-  decorateOn: { backgroundColor: '#E8964A' },
-  decorateText: { fontSize: 14, fontWeight: '700', color: '#5A4636' },
-  decorateTextOn: { color: '#fff' },
+  hidden: { opacity: 0 },
+  name: { maxWidth: '40%', fontSize: 15, fontWeight: '800', color: '#3B2A22' },
+  gauge: { flex: 1 },
   pressed: { opacity: 0.7 },
   foodButton: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
+    gap: 5,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
     borderRadius: 12,
     backgroundColor: '#FFF1E2',
     borderWidth: 1,
@@ -362,19 +592,12 @@ const styles = StyleSheet.create({
   },
   devRow: {
     position: 'absolute',
-    bottom: 8,
-    left: 0,
-    right: 0,
+    bottom: 14,
+    left: 14,
+    right: 80,
     flexDirection: 'row',
-    justifyContent: 'center',
+    flexWrap: 'wrap',
     gap: 6,
-  },
-  devToggle: {
-    width: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#eee',
   },
   devButton: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#eee' },
   devButtonOn: { backgroundColor: '#333' },

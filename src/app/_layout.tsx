@@ -37,6 +37,7 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="my-cat" />
           <Stack.Screen name="activity-log" />
+          <Stack.Screen name="options" />
         </Stack.Protected>
         <Stack.Protected guard={!catCreated && !onboardingSeen}>
           <Stack.Screen name="onboarding" />

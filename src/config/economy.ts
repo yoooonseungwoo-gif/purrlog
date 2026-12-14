@@ -71,6 +71,15 @@ export const ECONOMY = {
   /** 쓰다듬기로 하루에 올릴 수 있는 최대 애정도 */
   petAffectionDailyCap: 10,
 
+  /**
+   * 친밀도(하트) 레벨. 하트는 쓰지 않고 쌓이기만 한다.
+   * levelHearts[i] = 레벨 i+1에서 다음 레벨까지 필요한 하트. 끝을 넘으면 afterLast씩
+   */
+  bond: {
+    levelHearts: [10, 20, 30, 40, 50],
+    afterLast: 60,
+  },
+
   /** 가구 가격 (Treats). 키는 src/features/furniture/catalog.ts의 가구 id */
   furniturePrice: {
     cushion: 30,
@@ -81,6 +90,8 @@ export const ECONOMY = {
     cat_cave: 150,
     small_cat_tower: 200,
     big_cat_tower: 400,
+    wall_shelf: 120,
+    cat_walk: 180,
   },
 
   /** 음식 가격 (Treats) */

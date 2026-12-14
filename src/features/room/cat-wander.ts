@@ -1,13 +1,13 @@
-import { CAT_SPOT, ROOM_COUNT } from './room-layout';
+import { by, CAT_SPOT, ROOM_COUNT } from './room-layout';
 
 // ───────────────────────────────────────────────
 // 원근: 고양이가 가까이 올수록 크게, 발도 아래쪽에 보인다
 // ───────────────────────────────────────────────
 export const PERSPECTIVE = {
   /** 아주 멀리(크기 0)일 때 발이 닿는 높이 (방 높이 비율). 바닥이 끝나는 벽 근처 */
-  horizonY: 0.734,
+  horizonY: by(0.734),
   /** 크기 1(가운데 자리)일 때 발이 horizonY보다 이만큼 아래 → 발이 CAT_SPOT.y에 온다 */
-  feetPerDepth: CAT_SPOT.y - 0.734,
+  feetPerDepth: CAT_SPOT.y - by(0.734),
 } as const;
 
 /** 크기(깊이) → 발 높이 */

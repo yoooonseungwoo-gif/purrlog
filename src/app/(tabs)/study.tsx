@@ -1,5 +1,5 @@
-import { FocusScreen } from '@/features/focus/focus-screen';
+import { RoomShortcut } from '@/features/room/room-shortcut';
 
-export default function StudyScreen() {
-  return <FocusScreen />;
+export default function StudyTab() {
+  return <RoomShortcut kind="focus" />;
 }

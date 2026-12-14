@@ -1,7 +1,16 @@
 import { useAudioPlayer } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
+import type { SharedValue } from 'react-native-reanimated';
+import {
+  GestureDetector,
+  GestureStateManager,
+  type PinchGesture,
+  State,
+  useCompetingGestures,
+  usePanGesture,
+  useTapGesture,
+} from 'react-native-gesture-handler';
 
 import { feedbackOn, purrBuzz, useSound } from '@/features/feedback/feedback';
 import { useGameStore } from '@/store/game-store';
@@ -14,8 +23,16 @@ import { FloatUp } from './float-up';
 // 쓰다듬기 느낌 수치 — 여기 값만 바꾸면 된다
 // ───────────────────────────────────────────────
 export const PET_FEEL = {
-  /** 이만큼(px) 움직여야 탭이 아니라 문지르기로 본다 */
-  minDragPx: 8,
+  /**
+   * 위아래로 이만큼(px) 움직여야 문지르기로 본다. 그 전에 옆으로 sideFailPx 넘게 움직이면
+   * 고양이가 아니라 방을 미는 것으로 본다 (방 드래그와 겹치지 않게)
+   */
+  minDragPx: 10,
+  sideFailPx: 14,
+  /** 위아래로 이만큼 문질러야 골골송이 시작된다 (아래-위-아래 = 3번) */
+  strokesToPurr: 3,
+  /** 한 번 문지른 것으로 치는 최소 길이(px) */
+  strokeMinPx: 12,
   /** 문지르는 동안 하트가 나오는 간격(ms) */
   heartIntervalMs: 300,
   /** 손을 뗀 뒤 기쁜 표정·빠른 꼬리를 유지하는 시간(ms) */
@@ -50,14 +67,19 @@ type Props = {
   touchScale?: () => number;
   /** 밥 먹는 중: 고개를 숙였다 드는 움직임 */
   nodding?: boolean;
+  /** 고양이 위에서 시작해도 함께 받을 바깥 제스처 (방의 두 손가락 확대) */
+  simultaneousWith?: PinchGesture;
+  /** 밖에서 숨쉬기를 움직일 때 (명상: 0 = 날숨 끝, 1 = 들숨 끝) */
+  breathDrive?: SharedValue<number>;
 };
 
 /**
  * 쓰다듬을 수 있는 고양이.
- * - 문지르기(드래그): 머리·턱이면 기쁜 표정, 등이면 꼬리를 빠르게. 진동 + 골골송 + 하트.
+ * - 문지르기(위아래 드래그): 몇 번 문지르면 시작. 머리·턱이면 기쁜 표정, 등이면 꼬리를 빠르게.
+ *   진동 + 골골송 + 하트. 옆으로 밀면 고양이가 아니라 방이 움직이고, 두 손가락으로 벌리면 방이 확대된다.
  * - 탭: 귀만 움찔.
  */
-export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, onTap, onPetStart, touchScale, nodding = false }: Props) {
+export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, onTap, onPetStart, touchScale, nodding = false, simultaneousWith, breathDrive }: Props) {
   /** 손가락 위치를 고양이 캔버스 안의 위치(px)로 */
   const local = (v: number) => (Platform.OS === 'web' && touchScale ? v / touchScale() : v);
   const petCat = useGameStore((s) => s.petCat);
@@ -76,6 +98,8 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
   const lastHeartAt = useRef(0);
   const nextFloatId = useRef(1);
   const afterglowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 골골송 전 문지르기 세기: 지금 방향(1 아래, -1 위, 0 아직), 이번 문지르기 시작·끝점, 끝낸 횟수 */
+  const stroke = useRef({ dir: 0, from: 0, far: 0, done: 0 });
 
   // 화면을 떠날 때 정리
   useEffect(
@@ -134,7 +158,32 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
     }
   };
 
+  /** 위아래 문지르기 횟수 세기. 방향이 바뀔 때 직전 문지르기가 충분히 길었으면 1번 */
+  const countStroke = (y: number) => {
+    const st = stroke.current;
+    if (st.dir === 0) {
+      if (Math.abs(y - st.from) >= 2) {
+        st.dir = Math.sign(y - st.from);
+        st.far = y;
+      }
+    } else if ((y - st.far) * st.dir > 0) {
+      st.far = y; // 같은 방향으로 더 간다
+    } else if (Math.abs(y - st.far) >= 6) {
+      // 방향이 바뀌었다
+      if (Math.abs(st.far - st.from) >= PET_FEEL.strokeMinPx) {
+        st.done += 1;
+        if (st.done === 1) setEarTwitchKey((k) => k + 1); // 알아챘다는 표시
+      }
+      st.from = st.far;
+      st.far = y;
+      st.dir = -st.dir;
+    }
+    const current = Math.abs(st.far - st.from) >= PET_FEEL.strokeMinPx ? 1 : 0;
+    return st.done + current;
+  };
+
   const stopPetting = () => {
+    stroke.current = { dir: 0, from: 0, far: 0, done: 0 };
     if (!petting.current) return;
     petting.current = false;
     purrBuzz.stop();
@@ -145,16 +194,43 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
     afterglowTimer.current = setTimeout(() => setAfterglow(null), PET_FEEL.afterglowMs);
   };
 
+  /** 골골송 전에는 문지른 횟수만 세고, 충분히 문지르면 그 자리부터 쓰다듬기 */
+  const dragFinger = (x: number, y: number) => {
+    if (petting.current) {
+      moveFinger(x, y);
+      return;
+    }
+    if (countStroke(y) >= PET_FEEL.strokesToPurr) moveFinger(x, y);
+  };
+
   const pan = usePanGesture({
     runOnJS: true,
-    minDistance: PET_FEEL.minDragPx,
-    onActivate: (e) => moveFinger(local(e.x), local(e.y)),
-    onUpdate: (e) => moveFinger(local(e.x), local(e.y)),
+    // 손가락 두 개는 쓰다듬기가 아니라 방 확대다: 두 번째 손가락이 닿으면 바로 그만둔다
+    maxPointers: 1,
+    simultaneousWith,
+    onTouchesDown: (e) => {
+      if (e.numberOfTouches < 2) return;
+      // 이미 쓰다듬는 중이었으면 끝내고, 아직이면 실패로 넘긴다
+      if (e.state === State.ACTIVE) GestureStateManager.deactivate(e.handlerTag);
+      else GestureStateManager.fail(e.handlerTag);
+    },
+    activeOffsetY: [-PET_FEEL.minDragPx, PET_FEEL.minDragPx],
+    failOffsetX: [-PET_FEEL.sideFailPx, PET_FEEL.sideFailPx],
+    onBegin: (e) => {
+      const y = local(e.y);
+      stroke.current = { dir: 0, from: y, far: y, done: 0 };
+    },
+    onActivate: (e) => dragFinger(local(e.x), local(e.y)),
+    onUpdate: (e) => dragFinger(local(e.x), local(e.y)),
     onFinalize: () => stopPetting(),
   });
 
   const tap = useTapGesture({
     runOnJS: true,
+    simultaneousWith,
+    onTouchesDown: (e) => {
+      if (e.numberOfTouches >= 2) GestureStateManager.fail(e.handlerTag);
+    },
     onActivate: (e) => {
       if (petZoneAt((local(e.x) / size) * 100, (local(e.y) / size) * 100)) {
         setEarTwitchKey((k) => k + 1);
@@ -180,6 +256,7 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
           tailFast={activeZone === 'back'}
           earTwitchKey={earTwitchKey}
           nodding={nodding}
+          breathDrive={breathDrive}
         />
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {floats.map((f) => (

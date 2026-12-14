@@ -10,7 +10,15 @@ import { haptic, useSound } from '@/features/feedback/feedback';
 import { en } from '@/i18n/en';
 import { useGameStore } from '@/store/game-store';
 
-import { FURNITURE, type Furniture, type FurnitureId, furniturePrice, SLOT_LABEL } from './catalog';
+import {
+  FURNITURE,
+  type Furniture,
+  type FurnitureId,
+  furniturePrice,
+  ownedCount,
+  placedCount,
+  SLOT_LABEL,
+} from './catalog';
 import { FurniturePreview } from './furniture-preview';
 
 /** 그 가구와 이어지는 고양이 사실 (없으면 null) */
@@ -39,7 +47,8 @@ export function ShopScreen() {
 }
 
 function ShopCard({ item, onBought }: { item: Furniture; onBought: () => void }) {
-  const owned = useGameStore((s) => s.ownedFurniture.includes(item.id));
+  const owned = useGameStore((s) => ownedCount(s.ownedFurniture, item.id));
+  const placed = useGameStore((s) => placedCount(s.placedFurniture, item.id));
   const treats = useGameStore((s) => s.treats);
   const buyFurniture = useGameStore((s) => s.buyFurniture);
   const playBuy = useSound('buy');
@@ -74,23 +83,35 @@ function ShopCard({ item, onBought }: { item: Furniture; onBought: () => void })
         </View>
       </View>
 
-      {owned ? (
+      {owned > 0 && (
         <>
-          <Text style={styles.owned}>Owned</Text>
-          <Pressable
-            onPress={placeInRoom}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.button, styles.placeButton, pressed && styles.pressed]}>
-            <Text style={styles.buttonText}>Place in room</Text>
-          </Pressable>
+          <Text style={styles.owned}>
+            Owned ×{owned} · {placed} in room
+          </Text>
+          {placed < owned ? (
+            <Pressable
+              onPress={placeInRoom}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.button, styles.placeButton, pressed && styles.pressed]}>
+              <Text style={styles.buttonText}>Place in room</Text>
+            </Pressable>
+          ) : (
+            <View
+              style={[styles.button, styles.disabledButton]}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: true }}>
+              <Text style={styles.disabledText}>All in room</Text>
+            </View>
+          )}
         </>
-      ) : affordable ? (
+      )}
+      {affordable ? (
         <Pressable
           onPress={buy}
           accessibilityRole="button"
           accessibilityLabel={`Buy ${item.name} for ${price} Treats`}
           style={({ pressed }) => [styles.button, styles.buyButton, pressed && styles.pressed]}>
-          <Text style={styles.buttonText}>Buy</Text>
+          <Text style={styles.buttonText}>{owned > 0 ? 'Buy another' : 'Buy'}</Text>
         </Pressable>
       ) : (
         <View

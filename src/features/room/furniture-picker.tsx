@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FURNITURE, type FurnitureId } from '@/features/furniture/catalog';
+import { FURNITURE, type FurnitureId, ownedCount, placedCount } from '@/features/furniture/catalog';
 import { FurniturePreview } from '@/features/furniture/furniture-preview';
 
 import { fitsSlot, ROOM_SLOTS, type SlotId } from './room-layout';
@@ -19,8 +19,6 @@ type Props = {
 export function FurniturePicker({ slot, owned, placed, onPick, onClose }: Props) {
   const info = slot ? ROOM_SLOTS[slot] : null;
   const options = info ? FURNITURE.filter((f) => owned.includes(f.id) && fitsSlot(f, info)) : [];
-  const placedIn = (id: FurnitureId) =>
-    (Object.keys(placed) as SlotId[]).find((k) => placed[k] === id);
 
   return (
     <Modal visible={slot !== null} transparent animationType="slide" onRequestClose={onClose}>
@@ -40,25 +38,38 @@ export function FurniturePicker({ slot, owned, placed, onPick, onClose }: Props)
             </Pressable>
           </View>
         ) : (
+          <>
+          {options.every((f) => ownedCount(owned, f.id) <= placedCount(placed, f.id)) && (
+            <Text style={styles.allUsed}>Everything you have is already in the room. Buy another in the Shop.</Text>
+          )}
           <ScrollView horizontal contentContainerStyle={styles.row} showsHorizontalScrollIndicator={false}>
             {options.map((f) => {
-              const elsewhere = placedIn(f.id);
+              // 남은 것만 놓을 수 있다. 다 놓였으면 "All in use"로 보여 주고 누를 수 없다
+              const left = ownedCount(owned, f.id) - placedCount(placed, f.id);
+              const inUse = left <= 0;
               return (
                 <Pressable
                   key={f.id}
                   onPress={() => onPick(f.id)}
+                  disabled={inUse}
                   accessibilityRole="button"
-                  accessibilityLabel={`Place ${f.name}`}
-                  style={({ pressed }) => [styles.option, pressed && styles.pressed]}>
+                  accessibilityLabel={inUse ? `${f.name}, all in use` : `Place ${f.name}`}
+                  accessibilityState={{ disabled: inUse }}
+                  style={({ pressed }) => [styles.option, inUse && styles.inUse, pressed && styles.pressed]}>
                   <FurniturePreview item={f} style={styles.preview} />
                   <Text style={styles.name} numberOfLines={1}>
                     {f.name}
                   </Text>
-                  {elsewhere && <Text style={styles.moveNote}>Move from {ROOM_SLOTS[elsewhere].label}</Text>}
+                  {inUse ? (
+                    <Text style={styles.inUseNote}>All in use</Text>
+                  ) : (
+                    <Text style={styles.moveNote}>{left} left</Text>
+                  )}
                 </Pressable>
               );
             })}
           </ScrollView>
+          </>
         )}
         <Pressable onPress={onClose} style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}>
           <Text style={styles.cancelText}>Cancel</Text>
@@ -84,6 +95,9 @@ const styles = StyleSheet.create({
   preview: { width: 120, height: 120 },
   name: { fontSize: 14, fontWeight: '700', color: '#222' },
   moveNote: { fontSize: 11, color: '#888' },
+  inUse: { opacity: 0.45 },
+  allUsed: { fontSize: 14, color: '#C0583F', textAlign: 'center' },
+  inUseNote: { fontSize: 11, fontWeight: '700', color: '#C0583F' },
   empty: { alignItems: 'center', gap: 12, paddingVertical: 12 },
   emptyText: { fontSize: 15, color: '#555' },
   shopButton: { paddingVertical: 10, paddingHorizontal: 20, borderRadius: 10, backgroundColor: '#E8964A' },

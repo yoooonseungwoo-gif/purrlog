@@ -1,5 +1,5 @@
-import { RestScreen } from '@/features/rest/rest-screen';
+import { RoomShortcut } from '@/features/room/room-shortcut';
 
 export default function MeditationTab() {
-  return <RestScreen />;
+  return <RoomShortcut kind="meditate" />;
 }

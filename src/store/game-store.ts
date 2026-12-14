@@ -13,7 +13,7 @@ import {
 } from '@/features/cat/appearance';
 import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness';
 import { type FocusSession, focusedMinutes } from '@/features/focus/focus-timer';
-import { type FurnitureId, furniturePrice } from '@/features/furniture/catalog';
+import { type FurnitureId, furniturePrice, ownedCount, placedCount } from '@/features/furniture/catalog';
 import type { SlotId } from '@/features/room/room-layout';
 import { en } from '@/i18n/en';
 import { todayKey } from '@/utils/date';
@@ -85,7 +85,7 @@ type GameData = {
   earnedToday: number;
   /** earnedToday가 기록된 날짜 'YYYY-MM-DD' */
   earnedDate: string;
-  /** 가진 가구 id 목록 */
+  /** 가진 가구 id 목록 (같은 가구를 여러 개 사면 같은 id가 여러 번 들어 있다) */
   ownedFurniture: FurnitureId[];
   /** 슬롯 id → 놓인 가구 id */
   placedFurniture: Partial<Record<SlotId, FurnitureId>>;
@@ -395,16 +395,19 @@ export const useGameStore = create<GameState>()(
       buyFurniture: (id) => {
         const s = get();
         const price = furniturePrice(id);
-        if (s.ownedFurniture.includes(id) || s.treats < price) return false;
+        if (s.treats < price) return false;
         set({ treats: s.treats - price, ownedFurniture: [...s.ownedFurniture, id] });
         return true;
       },
 
       placeFurniture: (slot, id) =>
         set((s) => {
-          if (!s.ownedFurniture.includes(id)) return {};
+          const owned = ownedCount(s.ownedFurniture, id);
+          if (owned === 0) return {};
           const next = { ...s.placedFurniture };
-          for (const key of Object.keys(next) as SlotId[]) if (next[key] === id) delete next[key];
+          delete next[slot];
+          // 남는 게 없으면 놓지 않는다 (다른 자리 것을 빼 오지 않는다)
+          if (placedCount(next, id) >= owned) return {};
           next[slot] = id;
           return { placedFurniture: next };
         }),

@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { GestureDetector } from 'react-native-gesture-handler';
+import { GestureDetector, type PinchGesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
+  withDelay,
   Easing,
   FadeOut,
   type SharedValue,
@@ -26,6 +27,7 @@ import { PettableCat } from '@/features/cat/pettable-cat';
 import { FoodBowl } from '@/features/food/food-bowl';
 import { FEED_TIMING, type Feeding } from '@/features/food/use-feeding';
 import { furnitureById, type Furniture, type FurnitureId } from '@/features/furniture/catalog';
+import { StudyScene } from '@/features/focus/study-scene';
 import { FurniturePreview } from '@/features/furniture/furniture-preview';
 import type { Bubble } from '@/features/talk/use-cat-talk';
 
@@ -42,6 +44,9 @@ import {
   CAT_HOME,
   CAT_PERCH_SIZE,
   CAT_SPOT,
+  BREAK_SPOT,
+  DESK_SEAT,
+  DESK_SPOT,
   EAT_SPOT,
   FLOOR_TOP,
   FOREGROUND_PROPS,
@@ -49,9 +54,12 @@ import {
   HOME_ROOM,
   isWallSlot,
   itemBox,
+  MEDITATE_SPOT,
   NOTE_SPOT,
-  perchPoint,
   ROOM_ASPECT,
+  BASE_ASPECT,
+  bh,
+  by,
   ROOM_COUNT,
   ROOM_SLOTS,
   roomIndex,
@@ -62,6 +70,7 @@ import {
   type Box,
   type SlotId,
 } from './room-layout';
+import { unreachableSlots } from './perch-graph';
 import { CAT_PERCH } from './use-cat-perch';
 
 /** 고양이 그림 안에서 발이 닿는 높이 (그림 위쪽 0 ~ 아래쪽 1) */
@@ -73,6 +82,9 @@ const BOB_WALK = 0.25;
 const BUBBLE_ABOVE = 0.9;
 /** 고양이가 아주 가까이 와서 머리가 화면 위쪽에 닿아도 말풍선은 화면 안에 보이게 하는 최소 높이(px) */
 const BUBBLE_MIN_TOP = 56;
+/** 이보다 먼 자리(방 너비 대비)로 갈 때는 뛰어오르지 않고 걸어간다. 방 한 칸 걷는 데 걸리는 시간(ms) */
+const LONG_WALK = 0.35;
+const LONG_WALK_MS_PER_ROOM = 2200;
 /** 고양이가 화면 밖으로 이만큼(px) 넘어가면 '고양이 찾기' 버튼을 보여 준다 */
 const OFFSCREEN_MARGIN = 10;
 
@@ -88,7 +100,8 @@ type Props = {
   cat: { name?: string; furColor: string; pattern: string };
   mood: Mood;
   /** 고양이가 앉아 있는 타워 슬롯 (바닥이면 null) */
-  perch: SlotId | null;
+  /** 캣타워·선반으로 올라가는 길 (밟고 가는 발판, 긴 방 좌표). 바닥이면 null */
+  perch: Point[] | null;
   /** 밥 주기 연출 중이면 그 단계 */
   feeding: Feeding | null;
   /** 고양이 말풍선 */
@@ -98,13 +111,50 @@ type Props = {
   onCatBehavior?: (b: Behavior) => void;
   /** 오늘의 쪽지 (이미 열었으면 null) */
   onNoteOpen: (() => void) | null;
+  /** 밥그릇을 누르면 (밥 주기 메뉴 열기) */
+  onBowlPress?: () => void;
+  /** 밥그릇 위에 띄우는 밥 주기 메뉴 (닫혀 있으면 null) */
+  bowlMenu?: ReactNode;
+  /** 값이 바뀔 때마다 카메라가 밥그릇으로 간다 (포만감을 눌렀을 때) */
+  bowlFocus?: number;
   decorating: boolean;
   /** 가게에서 고른 가구: 맞는 슬롯을 강조하고, 누르면 바로 놓는다 */
   pending: Furniture | null;
   selectedSlot: SlotId | null;
   onSlotPress: (slot: SlotId) => void;
   onRemove: (slot: SlotId) => void;
+  /** 공부 중: 고양이가 책상에 앉아 있을 때의 표정. 공부가 아니면 null */
+  atDesk?: Mood | null;
+  /** 명상 중: 불이 꺼지고 고양이가 거실 가운데서 함께 숨 쉰다 */
+  meditating?: boolean;
+  /** 명상 숨쉬기 (0 = 날숨 끝, 1 = 들숨 끝) */
+  breathLevel?: SharedValue<number>;
+  /** 포모도로 쉬는 시간: 고양이가 책상 옆에서 기지개를 켠다 ('still'이면 쉬는 시간이 끝나 가만히) */
+  breakTime?: 'stretch' | 'still' | null;
 };
+
+// ───────────────────────────────────────────────
+// 방 안 공부·명상 연출 수치
+// ───────────────────────────────────────────────
+export const ROOM_ACTIVITY = {
+  /** 방을 어둡게 하는 정도 (0~1): 공부 중, 명상 중 */
+  dimFocus: 0.18,
+  dimMeditate: 0.62,
+  dimMs: 1200,
+  /** 카메라가 다가가는 확대 배율 */
+  zoomFocus: 1.15,
+  zoomMeditate: 1.1,
+  /** 숨쉬기 원 크기 (방 너비 대비): 다 내쉬었을 때 / 다 들이쉬었을 때 */
+  circleMin: 0.42,
+  circleMax: 0.62,
+  /** 기지개: 가로로 늘고 세로로 줄어드는 정도, 한 번 켜는 시간과 쉬는 간격(ms) */
+  stretchX: 0.1,
+  stretchY: 0.08,
+  stretchMs: 900,
+  stretchHoldMs: 1400,
+  stretchEveryMs: 2200,
+} as const;
+// ───────────────────────────────────────────────
 
 const boxStyle = (b: Box, W: number, H: number) => ({
   position: 'absolute' as const,
@@ -114,7 +164,7 @@ const boxStyle = (b: Box, W: number, H: number) => ({
   height: b.h * H,
 });
 
-type Side = 'left' | 'right' | null;
+type Side = 'left' | 'right' | 'up' | 'down' | null;
 
 /**
  * 옆으로 이어진 긴 방. 화면에는 방 한 칸만큼 보이고, 드래그로 옆방을 보고 두 손가락으로 확대한다.
@@ -134,17 +184,26 @@ export function RoomView({
   onCatTap,
   onCatBehavior,
   onNoteOpen,
+  onBowlPress,
+  bowlMenu = null,
+  bowlFocus = 0,
   decorating,
   pending,
   selectedSlot,
   onSlotPress,
   onRemove,
+  atDesk = null,
+  meditating = false,
+  breathLevel,
+  breakTime = null,
 }: Props) {
+  const busy = atDesk !== null || meditating;
   // 방 한 칸 크기: 창 높이를 꽉 채운다 (창이 넓은 화면이면 너비를 채우고 위아래가 잘린다)
-  const W = Math.max(VW, VH / ROOM_ASPECT);
+  // 아래쪽 방이 창 높이를 꽉 채운다. 그 위 높은 벽은 위로 끌면 보인다
+  const W = Math.max(VW, VH / BASE_ASPECT);
   const H = W * ROOM_ASPECT;
   const worldW = ROOM_COUNT * W;
-  const { camera, gesture, glideTo } = useRoomCamera(W, H, VW, VH);
+  const { camera, gesture, glideTo, pinch } = useRoomCamera(W, H, VW, VH, busy);
   const { parallax } = ROOM_CAMERA;
   const skyStyle = useLayerStyle(camera, parallax.sky);
   const wallStyle = useLayerStyle(camera, parallax.wall);
@@ -158,6 +217,8 @@ export function RoomView({
   // 지금 보고 있는 방, 고양이가 화면 밖에 있으면 어느 쪽인지 (화면 위 버튼용)
   const [room, setRoom] = useState(HOME_ROOM);
   const [catSide, setCatSide] = useState<Side>(null);
+  // 방 이름: 평소에는 지금 방 이름만, 누르면 세 방이 펼쳐진다
+  const [tabsOpen, setTabsOpen] = useState(false);
   useAnimatedReaction(
     () => Math.min(ROOM_COUNT - 1, Math.max(0, Math.floor(camera.cx.get() / W))),
     (now, before) => {
@@ -169,18 +230,29 @@ export function RoomView({
       const k = camera.z.get();
       const sx = (catX.get() * W - camera.cx.get()) * k + VW / 2;
       const sy = (catY.get() * H - camera.cy.get()) * k + VH / 2;
-      const out = sx < -OFFSCREEN_MARGIN || sx > VW + OFFSCREEN_MARGIN || sy < 0 || sy > VH + W * 0.4;
-      return (out ? (sx < VW / 2 ? 'left' : 'right') : null) as Side;
+      if (sx < -OFFSCREEN_MARGIN) return 'left' as Side;
+      if (sx > VW + OFFSCREEN_MARGIN) return 'right' as Side;
+      // 높은 선반 위에 있거나, 위를 보고 있어서 바닥의 고양이가 안 보일 때
+      if (sy < insetTop + W * 0.1) return 'up' as Side;
+      if (sy > VH + W * 0.4) return 'down' as Side;
+      return null as Side;
     },
     (now, before) => {
       if (now !== before) scheduleOnRN(setCatSide, now);
     },
   );
 
+  // 포만감을 누르면 밥그릇 쪽으로
+  useEffect(() => {
+    if (bowlFocus > 0) glideTo(BOWL_SPOT.x * W + W * 0.15, { zoom: 1, y: H });
+    // 누를 때마다 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bowlFocus]);
+
   // 밥을 주면 밥그릇이 있는 거실로 카메라가 간다
   const feedingId = feeding?.id;
   useEffect(() => {
-    if (feedingId !== undefined) glideTo((HOME_ROOM + 0.5) * W);
+    if (feedingId !== undefined) glideTo((HOME_ROOM + 0.5) * W, { y: H });
     // glideTo는 카메라 값만 쓴다. 밥 주기 하나에 한 번만
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feedingId, W]);
@@ -198,6 +270,38 @@ export function RoomView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingId]);
 
+  // 공부·명상을 시작하면 카메라가 그쪽으로 다가가고, 끝나면 원래 배율로
+  const activity = atDesk !== null ? 'desk' : meditating ? 'meditate' : breakTime ? 'break' : null;
+  const [seated, setSeated] = useState(false);
+  // 책상을 떠나면 다음 공부 때 다시 걸어와 앉는다 (하는 일이 바뀐 그 렌더에서 바로 맞춘다)
+  const [prevActivity, setPrevActivity] = useState(activity);
+  if (prevActivity !== activity) {
+    setPrevActivity(activity);
+    if (activity !== 'desk') setSeated(false);
+  }
+  useEffect(() => {
+    const catPx = CAT_SPOT.size * W;
+    if (activity === 'desk') {
+      glideTo(DESK_SPOT.x * W, { zoom: ROOM_ACTIVITY.zoomFocus, y: DESK_SPOT.y * H - DESK_SPOT.size * W * 0.55 });
+    } else if (activity === 'meditate') {
+      glideTo(MEDITATE_SPOT.x * W, { zoom: ROOM_ACTIVITY.zoomMeditate, y: MEDITATE_SPOT.y * H - catPx * 0.5 });
+    } else if (activity === 'break') {
+      glideTo((BREAK_SPOT.x + 0.17) * W, { zoom: 1 });
+    } else {
+      glideTo(camera.cx.get(), { zoom: 1 });
+    }
+    // 하는 일이 바뀔 때만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activity, W, H]);
+
+  // 방을 어둡게: 공부는 살짝, 명상은 불을 끈 것처럼
+  const dim = useSharedValue(0);
+  useEffect(() => {
+    const to = meditating ? ROOM_ACTIVITY.dimMeditate : atDesk !== null ? ROOM_ACTIVITY.dimFocus : 0;
+    dim.set(withTiming(to, { duration: ROOM_ACTIVITY.dimMs }));
+  }, [meditating, atDesk, dim]);
+  const dimStyle = useAnimatedStyle(() => ({ opacity: dim.get() }));
+
   const items = SLOT_DRAW_ORDER.flatMap((slotId) => {
     const item = furnitureById(placed[slotId] ?? '');
     return item ? [{ slotId, item, wall: isWallSlot(ROOM_SLOTS[slotId]) }] : [];
@@ -212,6 +316,8 @@ export function RoomView({
       : `+${effect.fullness} Fullness`
     : '';
 
+  // 꾸미기: 놓았지만 고양이가 오를 수 없는 선반
+  const unreachable = decorating ? unreachableSlots(placed) : [];
   const slotOverlays = (wall: boolean) =>
     decorating && (
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
@@ -239,6 +345,11 @@ export function RoomView({
                   </View>
                 )}
               </Pressable>
+              {occupied && unreachable.includes(slotId) && (
+                <View style={styles.noReach} pointerEvents="none">
+                  <Text style={styles.noReachText}>Can&apos;t reach · needs a step</Text>
+                </View>
+              )}
               {selected && occupied && !pending && (
                 <Pressable
                   onPress={() => onRemove(slotId)}
@@ -277,6 +388,7 @@ export function RoomView({
                   <FurniturePreview
                     key={slotId}
                     item={item}
+                    inRoom
                     style={boxStyle(itemBox(ROOM_SLOTS[slotId], item), W, H)}
                   />
                 ))}
@@ -294,12 +406,39 @@ export function RoomView({
                   <FurniturePreview
                     key={slotId}
                     item={item}
+                    inRoom
                     style={[boxStyle(itemBox(ROOM_SLOTS[slotId], item), W, H), item.flat && styles.flat]}
                   />
                 ))}
             </View>
 
-            {onNoteOpen && !decorating && (
+            {/* 공부 책상 (고양이가 앉기 전에는 빈 책상) */}
+            {atDesk === null && <Desk W={W} H={H} cat={cat} mood="neutral" seated={false} />}
+
+            {/* 불 끄기: 공부·명상 중에는 방이 어두워지고 고양이(와 책상)만 밝다 */}
+            <Animated.View style={[styles.dim, { width: worldW, height: H }, dimStyle]} pointerEvents="none" />
+
+            {atDesk !== null && <Desk W={W} H={H} cat={cat} mood={atDesk} seated={seated} />}
+
+            {meditating && breathLevel && <BreathCircle W={W} H={H} level={breathLevel} />}
+
+            {/* 밥그릇 누르는 자리 (고양이보다 아래에 깔아서 고양이를 누르면 고양이가 먼저) */}
+            {onBowlPress && !decorating && !busy && (
+              <Pressable
+                onPress={onBowlPress}
+                accessibilityRole="button"
+                accessibilityLabel="Food bowl"
+                style={{
+                  position: 'absolute',
+                  left: BOWL_SPOT.x * W - bowlW * 0.65,
+                  top: BOWL_SPOT.y * H - bowlH * 2.2,
+                  width: bowlW * 1.3,
+                  height: bowlH * 2.6,
+                }}
+              />
+            )}
+
+            {onNoteOpen && !decorating && !busy && (
               <View
                 style={{
                   position: 'absolute',
@@ -315,13 +454,29 @@ export function RoomView({
               H={H}
               camera={camera}
               insetTop={insetTop}
+              zoomGesture={pinch}
               fx={catX}
               fy={catY}
               cat={cat}
               mood={mood}
-              perch={feeding ? null : perch}
-              placed={placed}
-              target={feeding && (feeding.phase === 'walk' || feeding.phase === 'eat') ? EAT_SPOT : null}
+              perch={feeding || busy ? null : perch}
+              target={
+                atDesk !== null
+                  ? DESK_SEAT
+                  : meditating
+                    ? MEDITATE_SPOT
+                    : breakTime
+                      ? BREAK_SPOT
+                      : feeding && (feeding.phase === 'walk' || feeding.phase === 'eat')
+                      ? EAT_SPOT
+                      : null
+              }
+              onArrive={() => {
+                if (atDesk !== null) setSeated(true);
+              }}
+              hidden={atDesk !== null && seated}
+              breathDrive={meditating ? breathLevel : undefined}
+              stretching={breakTime === 'stretch'}
               eating={feeding?.phase === 'eat'}
               bowl={
                 <View
@@ -330,11 +485,20 @@ export function RoomView({
                   <FoodBowl width={bowlW} kind={feeding?.kind ?? null} phase={feeding?.phase ?? null} />
                 </View>
               }
-              free={!feeding && !perch && mood !== 'sleepy'}
+              free={!feeding && !perch && !busy && !breakTime && mood !== 'sleepy'}
               bubble={bubble}
               onTap={onCatTap}
               onBehavior={onCatBehavior}
             />
+
+            {/* 밥 주기 메뉴: 밥그릇 바로 위 */}
+            {bowlMenu && !decorating && !busy && (
+              <View
+                pointerEvents="box-none"
+                style={[styles.bowlMenu, { left: BOWL_SPOT.x * W - W * 0.25, top: BOWL_SPOT.y * H - bowlH - W * 0.3, width: W * 0.5 }]}>
+                {bowlMenu}
+              </View>
+            )}
 
             {feeding?.phase === 'eat' && (
               <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -354,7 +518,7 @@ export function RoomView({
           </Animated.View>
 
           {/* 앞쪽 소품: 가장 빨리 움직인다 */}
-          {!decorating && (
+          {!decorating && !busy && (
             <Animated.View style={[styles.layer, layer, frontStyle]} pointerEvents="none">
               {FOREGROUND_PROPS.map((p, i) => (
                 <View
@@ -379,36 +543,118 @@ export function RoomView({
       </GestureDetector>
 
       {/* 화면 위 버튼: 방 이름 (누르면 그 방으로) */}
-      <View style={[styles.roomTabs, { top: insetTop + 8 }]} pointerEvents="box-none">
-        {ROOMS.map((r, i) => (
+      <View style={[styles.roomTabs, { top: insetTop + 8 }, busy && styles.hidden]} pointerEvents={busy ? 'none' : 'box-none'}>
+        {tabsOpen ? (
+          ROOMS.map((r, i) => (
+            <Pressable
+              key={r.id}
+              onPress={() => {
+                glideTo((i + 0.5) * W);
+                setTabsOpen(false);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Go to ${r.label}`}
+              accessibilityState={{ selected: room === i }}
+              hitSlop={6}
+              style={[styles.roomTab, room === i && styles.roomTabOn]}>
+              <Text style={[styles.roomTabText, room === i && styles.roomTabTextOn]}>{r.label}</Text>
+            </Pressable>
+          ))
+        ) : (
           <Pressable
-            key={r.id}
-            onPress={() => glideTo((i + 0.5) * W)}
+            onPress={() => setTabsOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={`Go to ${r.label}`}
-            accessibilityState={{ selected: room === i }}
-            hitSlop={6}
-            style={[styles.roomTab, room === i && styles.roomTabOn]}>
-            <Text style={[styles.roomTabText, room === i && styles.roomTabTextOn]}>{r.label}</Text>
+            accessibilityLabel={`${ROOMS[room]?.label ?? ''}. Show rooms`}
+            hitSlop={8}
+            style={styles.roomTab}>
+            <Text style={styles.roomTabText}>{ROOMS[room]?.label} ▾</Text>
           </Pressable>
-        ))}
+        )}
       </View>
 
       {/* 고양이가 화면 밖에 있으면: 그쪽 가장자리에 고양이 찾기 */}
-      {catSide && (
+      {catSide && !busy && (
         <Pressable
-          onPress={() => glideTo(catX.get() * W)}
+          onPress={() => glideTo(catX.get() * W, { y: catY.get() * H - W * 0.25 })}
           accessibilityRole="button"
           accessibilityLabel={`Find ${catName}`}
           style={({ pressed }) => [
             styles.findCat,
-            catSide === 'left' ? styles.findCatLeft : styles.findCatRight,
+            catSide === 'left'
+              ? styles.findCatLeft
+              : catSide === 'right'
+                ? styles.findCatRight
+                : catSide === 'up'
+                  ? [styles.findCatUp, { top: insetTop + 48 }]
+                  : styles.findCatDown,
             pressed && styles.pressed,
           ]}>
-          <Text style={styles.findCatText}>{catSide === 'left' ? `‹ ${catName}` : `${catName} ›`}</Text>
+          <Text style={styles.findCatText}>
+            {catSide === 'left'
+              ? `‹ ${catName}`
+              : catSide === 'right'
+                ? `${catName} ›`
+                : catSide === 'up'
+                  ? `↑ ${catName}`
+                  : `↓ ${catName}`}
+          </Text>
         </Pressable>
       )}
     </View>
+  );
+}
+
+/** 공부 책상 장면. seated면 고양이가 앉아 공부한다 */
+function Desk({
+  W,
+  H,
+  cat,
+  mood,
+  seated,
+}: {
+  W: number;
+  H: number;
+  cat: { furColor: string; pattern: string };
+  mood: Mood;
+  seated: boolean;
+}) {
+  const size = DESK_SPOT.size * W;
+  return (
+    <View
+      pointerEvents="none"
+      style={{ position: 'absolute', left: DESK_SPOT.x * W - size / 2, top: DESK_SPOT.y * H - size }}>
+      <StudyScene furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={size} showCat={seated} />
+    </View>
+  );
+}
+
+/** 명상 숨쉬기 원 (고양이 뒤, 쿠션 위) */
+function BreathCircle({ W, H, level }: { W: number; H: number; level: SharedValue<number> }) {
+  const d = ROOM_ACTIVITY.circleMax * W;
+  const cy = MEDITATE_SPOT.y * H - CAT_SPOT.size * W * 0.45;
+  const style = useAnimatedStyle(() => {
+    const { circleMin, circleMax } = ROOM_ACTIVITY;
+    return { transform: [{ scale: (circleMin + (circleMax - circleMin) * level.value) / circleMax }] };
+  });
+  return (
+    <>
+      <View
+        pointerEvents="none"
+        style={[
+          styles.cushion,
+          {
+            left: MEDITATE_SPOT.x * W - W * 0.16,
+            top: MEDITATE_SPOT.y * H - W * 0.045,
+            width: W * 0.32,
+            height: W * 0.09,
+          },
+        ]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.breathCircle, { left: MEDITATE_SPOT.x * W - d / 2, top: cy - d / 2, width: d, height: d }, style]}
+      />
+    </>
   );
 }
 
@@ -491,7 +737,7 @@ function SkyWindow({
       <View
         style={[
           styles.sill,
-          { left: x - width * 0.1, top: top + height, width: width * 1.2, height: H * 0.02 },
+          { left: x - width * 0.1, top: top + height, width: width * 1.2, height: H * bh(0.02) },
         ]}
       />
     </>
@@ -521,14 +767,14 @@ function Sky({ W, H }: { W: number; H: number }) {
 
 /** 임시 하늘의 구름 (긴 방 좌표) */
 const SKY_CLOUDS = [
-  { x: 0.25, y: 0.313, w: 0.2 },
-  { x: 0.75, y: 0.375, w: 0.14 },
-  { x: 1.3, y: 0.289, w: 0.24 },
-  { x: 1.75, y: 0.406, w: 0.16 },
-  { x: 2.1, y: 0.32, w: 0.2 },
-  { x: 2.6, y: 0.375, w: 0.18 },
-  { x: -0.3, y: 0.359, w: 0.2 },
-  { x: 3.2, y: 0.297, w: 0.22 },
+  { x: 0.25, y: by(0.313), w: 0.2 },
+  { x: 0.75, y: by(0.375), w: 0.14 },
+  { x: 1.3, y: by(0.289), w: 0.24 },
+  { x: 1.75, y: by(0.406), w: 0.16 },
+  { x: 2.1, y: by(0.32), w: 0.2 },
+  { x: 2.6, y: by(0.375), w: 0.18 },
+  { x: -0.3, y: by(0.359), w: 0.2 },
+  { x: 3.2, y: by(0.297), w: 0.22 },
 ];
 
 /** 바닥 (방마다). 그림이 없으면 임시 바닥 */
@@ -585,13 +831,15 @@ type RoomCatProps = {
   camera: RoomCamera;
   /** 화면 위쪽에 겹친 버튼 높이 (말풍선이 그 아래에 오게) */
   insetTop: number;
+  /** 방 확대(두 손가락). 고양이 위에서 시작해도 확대되게 쓰다듬기와 동시에 받는다 */
+  zoomGesture: PinchGesture;
   /** 고양이 발 위치 (긴 방 좌표). 방 화면이 카메라에 쓰려고 만들어 넘긴다 */
   fx: SharedValue<number>;
   fy: SharedValue<number>;
   cat: { furColor: string; pattern: string };
   mood: Mood;
-  perch: SlotId | null;
-  placed: Placed;
+  /** 캣타워·선반으로 올라가는 길 (밟고 가는 발판). null이면 내려온다 */
+  perch: Point[] | null;
   /** 정해진 자리로 보낼 때 (밥 먹으러 갈 때). 없으면 타워 또는 돌아다니는 자리 */
   target: { x: number; y: number } | null;
   eating: boolean;
@@ -599,24 +847,36 @@ type RoomCatProps = {
   bowl: ReactNode;
   /** 돌아다녀도 되는지 (잘 때·밥 먹을 때·타워 위에서는 false) */
   free: boolean;
+  /** target에 도착했을 때 */
+  onArrive?: () => void;
+  /** 안 보이게 (책상 장면이 대신 고양이를 그릴 때) */
+  hidden?: boolean;
+  /** 명상 숨쉬기 */
+  breathDrive?: SharedValue<number>;
+  /** 기지개를 켜는 중 (포모도로 쉬는 시간) */
+  stretching?: boolean;
   bubble: Bubble | null;
   onTap: () => void;
   onBehavior?: (b: Behavior) => void;
 };
 
 type Move = { gait: Gait; ms: number; id: number };
+type Climb = { route: Point[]; i: number; down: boolean };
+
+/** 발판 바로 아래 바닥 (오르기 전에 걸어가고, 내려와서 서는 자리) */
+const floorBelow = (p: Point): Point => ({ x: p.x, y: CAT_SPOT.y });
 
 function RoomCat({
   W,
   H,
   camera,
   insetTop,
+  zoomGesture,
   fx,
   fy,
   cat,
   mood,
   perch,
-  placed,
   target,
   eating,
   bowl,
@@ -624,17 +884,77 @@ function RoomCat({
   bubble,
   onTap,
   onBehavior,
+  onArrive,
+  hidden = false,
+  breathDrive,
+  stretching = false,
 }: RoomCatProps) {
-  const tower = perch ? furnitureById(placed[perch] ?? '') : undefined;
-  const towerSpot = perch && tower ? perchPoint(ROOM_SLOTS[perch], tower) : null;
+  // 기지개: 가끔 몸을 가로로 쭉 늘인다
+  const stretch = useSharedValue(0);
+  useEffect(() => {
+    if (!stretching) return;
+    const { stretchMs, stretchHoldMs, stretchEveryMs } = ROOM_ACTIVITY;
+    const ease = Easing.inOut(Easing.quad);
+    stretch.set(
+      withRepeat(
+        withSequence(
+          withDelay(stretchEveryMs, withTiming(1, { duration: stretchMs, easing: ease })),
+          withDelay(stretchHoldMs, withTiming(0, { duration: stretchMs, easing: ease })),
+        ),
+        -1,
+      ),
+    );
+    return () => {
+      cancelAnimation(stretch);
+      stretch.set(withTiming(0, { duration: 300 }));
+    };
+  }, [stretching, stretch]);
   /** 바닥에서 지금 가 있는(가는) 자리. 처음엔 가운데에서 주인을 바라본다 */
   const [home, setHome] = useState<Point>(CAT_HOME);
   const [move, setMove] = useState<Move | null>(null);
   /** 탭·쓰다듬기 뒤 이 시각까지는 그 자리에 머문다 */
   const [holdUntil, setHoldUntil] = useState(0);
 
-  const overridden = target !== null || towerSpot !== null;
-  const spot = target ?? towerSpot ?? home;
+  // 오르내리기: 발판을 하나씩 뛰어 오른다. i = -1은 첫 발판 아래 바닥 (먼저 걸어간다)
+  const [climb, setClimb] = useState<Climb | null>(null);
+  const routeKey = perch ? perch.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join('|') : '';
+  const [prevRouteKey, setPrevRouteKey] = useState(routeKey);
+  if (prevRouteKey !== routeKey) {
+    setPrevRouteKey(routeKey);
+    if (perch) setClimb({ route: perch, i: -1, down: false });
+    else if (climb) setClimb({ ...climb, down: true });
+  }
+  // 밥 먹기·책상처럼 정해진 자리로 불리면 오르내리기는 그만두고 바로 간다
+  if (target && climb) setClimb(null);
+
+  useEffect(() => {
+    if (!climb) return;
+    const last = climb.route.length - 1;
+    if (!climb.down && climb.i >= last) return;
+    // 바닥에서 첫 발판 아래까지는 걸어가니 거리만큼 기다린다
+    const below = floorBelow(climb.route[0]);
+    const walk = Math.hypot(below.x - fx.get(), below.y - fy.get());
+    const moveMs = climb.i < 0 && !climb.down && walk > LONG_WALK ? walk * LONG_WALK_MS_PER_ROOM : CAT_PERCH.moveMs;
+    const t = setTimeout(() => {
+      if (!climb.down) setClimb({ ...climb, i: climb.i + 1 });
+      else if (climb.i >= 0) setClimb({ ...climb, i: climb.i - 1 });
+      else {
+        setHome(below);
+        setClimb(null);
+      }
+    }, moveMs + CAT_PERCH.stepPauseMs);
+    return () => clearTimeout(t);
+  }, [climb, fx, fy]);
+
+  const towerSpot = climb && climb.i >= 0 ? climb.route[climb.i] : null;
+  const climbSpot = climb ? (towerSpot ?? floorBelow(climb.route[0])) : null;
+
+  const overridden = target !== null || climb !== null;
+  const onArriveRef = useRef(onArrive);
+  useEffect(() => {
+    onArriveRef.current = onArrive;
+  });
+  const spot = target ?? climbSpot ?? home;
   const scale = !target && towerSpot ? CAT_PERCH_SIZE / CAT_SPOT.size : 1;
 
   const s = useSharedValue(scale);
@@ -688,13 +1008,40 @@ function RoomCat({
       return () => clearTimeout(t);
     }
 
-    // 그 밖(타워·밥그릇·제자리): 한 번에 옮겨 간다
-    const d = CAT_PERCH.moveMs;
-    const ease = Easing.inOut(Easing.cubic);
-    const far =
-      Math.hypot(spot.x - fx.get(), spot.y - fy.get()) > 0.005 || s.get() !== scale || Math.abs(dz.get() - depth) > 0.01;
-    if (!far) return;
-    const height = s.get() !== scale ? 1 : BOB_WALK;
+    // 그 밖(타워·밥그릇·책상·제자리): 한 번에 옮겨 간다. 멀면 걸어서 (거리만큼 오래)
+    const dist = Math.hypot(spot.x - fx.get(), spot.y - fy.get());
+    const far = dist > 0.005 || s.get() !== scale || Math.abs(dz.get() - depth) > 0.01;
+    if (!far) {
+      if (target) onArriveRef.current?.();
+      return;
+    }
+    const longWalk = dist > LONG_WALK && s.get() === scale;
+    const d = longWalk ? dist * LONG_WALK_MS_PER_ROOM : CAT_PERCH.moveMs;
+    const ease = longWalk ? Easing.inOut(Easing.quad) : Easing.inOut(Easing.cubic);
+    const arrive = target ? setTimeout(() => onArriveRef.current?.(), d) : undefined;
+    if (longWalk) {
+      const g = CAT_WANDER.gaits.walk;
+      const dir = Math.sign(spot.x - fx.get()) || 1;
+      fx.set(withTiming(spot.x, { duration: d, easing: ease }));
+      fy.set(withTiming(spot.y, { duration: d, easing: ease }));
+      dz.set(withTiming(depth, { duration: d, easing: ease }));
+      step.set(
+        withRepeat(
+          withSequence(withTiming(1, { duration: g.stepMs / 2 }), withTiming(0, { duration: g.stepMs / 2 })),
+          Math.max(1, Math.round(d / g.stepMs)),
+        ),
+      );
+      lean.set(
+        withSequence(
+          withTiming(g.leanDeg * dir, { duration: 150 }),
+          withTiming(g.leanDeg * dir, { duration: Math.max(0, d - 300) }),
+          withTiming(0, { duration: 150 }),
+        ),
+      );
+      return () => clearTimeout(arrive);
+    }
+    // 발판 사이·타워로는 크게 뛰어오른다
+    const height = towerSpot || s.get() !== scale ? 1 : BOB_WALK;
     fx.set(withTiming(spot.x, { duration: d, easing: ease }));
     fy.set(withTiming(spot.y, { duration: d, easing: ease }));
     s.set(withTiming(scale, { duration: d, easing: ease }));
@@ -705,7 +1052,22 @@ function RoomCat({
         withTiming(0, { duration: d / 2, easing: Easing.in(Easing.quad) }),
       ),
     );
+    return () => clearTimeout(arrive);
+    // target은 spot으로 이미 들어가 있다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spot.x, spot.y, scale, depth, move, overridden, fx, fy, s, dz, hop, step, lean]);
+
+  // 정해진 자리(책상·명상·밥)에서 풀려나면 그 자리에서부터 다시 돌아다닌다
+  const targetX = target?.x;
+  const targetY = target?.y;
+  const lastTarget = useRef<Point | null>(null);
+  useEffect(() => {
+    if (targetX !== undefined && targetY !== undefined) lastTarget.current = { x: targetX, y: targetY };
+    else if (lastTarget.current) {
+      setHome(lastTarget.current);
+      lastTarget.current = null;
+    }
+  }, [targetX, targetY]);
 
   // 쉬었다가 다음 목적지로
   useEffect(() => {
@@ -757,6 +1119,8 @@ function RoomCat({
         },
         { scale: s.value * z },
         { rotate: `${lean.value}deg` },
+        { scaleX: 1 + ROOM_ACTIVITY.stretchX * stretch.value },
+        { scaleY: 1 - ROOM_ACTIVITY.stretchY * stretch.value },
       ],
     };
   });
@@ -783,7 +1147,13 @@ function RoomCat({
     <>
       {!bowlInFront && bowl}
       <Animated.View
-        style={[styles.cat, { width: size, height: size, transformOrigin: `50% ${CAT_FEET_Y * 100}%` }, style]}>
+        pointerEvents={hidden ? 'none' : 'auto'}
+        style={[
+          styles.cat,
+          { width: size, height: size, transformOrigin: `50% ${CAT_FEET_Y * 100}%` },
+          hidden && styles.hidden,
+          style,
+        ]}>
         <PettableCat
           furColor={cat.furColor}
           pattern={cat.pattern}
@@ -798,6 +1168,8 @@ function RoomCat({
             onBehavior?.('purr');
           }}
           touchScale={() => s.get() * dz.get() * camZ.get()}
+          simultaneousWith={zoomGesture}
+          breathDrive={breathDrive}
           nodding={eating}
         />
       </Animated.View>
@@ -823,6 +1195,17 @@ function RoomCat({
 
 const styles = StyleSheet.create({
   roomClip: { overflow: 'hidden', backgroundColor: '#F6E9D7' },
+  hidden: { opacity: 0 },
+  bowlMenu: { position: 'absolute', alignItems: 'center' },
+  dim: { position: 'absolute', left: 0, top: 0, backgroundColor: '#14122A' },
+  cushion: { position: 'absolute', borderRadius: 999, backgroundColor: '#8E7CD6', opacity: 0.85 },
+  breathCircle: {
+    position: 'absolute',
+    borderRadius: 999,
+    backgroundColor: 'rgba(170,150,240,0.22)',
+    borderWidth: 2,
+    borderColor: 'rgba(200,185,255,0.5)',
+  },
   layer: { position: 'absolute', left: 0, top: 0, transformOrigin: '0 0' },
   wall: { position: 'absolute', top: 0 },
   baseboard: {
@@ -869,21 +1252,33 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.55)',
+    backgroundColor: 'rgba(255,255,255,0.7)',
   },
   roomTabOn: { backgroundColor: 'rgba(59,42,34,0.85)' },
   roomTabText: { fontSize: 12, fontWeight: '700', color: '#6B5646' },
   roomTabTextOn: { color: '#fff' },
   findCat: {
     position: 'absolute',
-    top: '45%',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 16,
     backgroundColor: 'rgba(59,42,34,0.85)',
   },
-  findCatLeft: { left: 10 },
-  findCatRight: { right: 10 },
+  noReach: {
+    position: 'absolute',
+    bottom: '100%',
+    alignSelf: 'center',
+    marginBottom: 2,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(192,88,63,0.9)',
+  },
+  noReachText: { fontSize: 10, fontWeight: '800', color: '#fff' },
+  findCatLeft: { left: 10, top: '45%' },
+  findCatUp: { alignSelf: 'center' },
+  findCatDown: { alignSelf: 'center', bottom: 96 },
+  findCatRight: { right: 10, top: '45%' },
   findCatText: { fontSize: 13, fontWeight: '700', color: '#fff' },
   window: {
     position: 'absolute',
