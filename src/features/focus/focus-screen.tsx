@@ -7,7 +7,50 @@ import { useGameStore } from '@/store/game-store';
 import { todayKey } from '@/utils/date';
 
 import { clampFocusMinutes, focusRemainingMs, formatRemaining } from './focus-timer';
+import { RewardCount } from './reward-count';
 import { StudyScene } from './study-scene';
+
+// ───────────────────────────────────────────────
+// 공부 중 고양이 연출 수치
+// ───────────────────────────────────────────────
+export const STUDY_CAT = {
+  /** 이만큼 진행된 뒤부터 가끔 졸기 시작 (0.5 = 절반) */
+  dozeFromProgress: 0.5,
+  /** 조는 간격 (실제 시간, ms) */
+  dozeEveryMinMs: 8000,
+  dozeEveryMaxMs: 15000,
+  /** 한 번 조는 시간(ms) */
+  dozeMs: 2500,
+} as const;
+// ───────────────────────────────────────────────
+
+const DAILY_LIMIT_MESSAGE = 'Daily treat limit reached';
+
+/** enabled인 동안 무작위 간격으로 잠깐 true가 된다 (공부하다 꾸벅) */
+function useDozing(enabled: boolean) {
+  const [dozing, setDozing] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const { dozeEveryMinMs, dozeEveryMaxMs, dozeMs } = STUDY_CAT;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const wait = dozeEveryMinMs + Math.random() * (dozeEveryMaxMs - dozeEveryMinMs);
+      timer = setTimeout(() => {
+        setDozing(true);
+        timer = setTimeout(() => {
+          setDozing(false);
+          schedule();
+        }, dozeMs);
+      }, wait);
+    };
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      setDozing(false);
+    };
+  }, [enabled]);
+  return enabled && dozing;
+}
 
 /** 개발용 시간 배율 (출시 빌드에서는 스위치가 보이지 않는다) */
 const DEV_SPEED = 60;
@@ -49,7 +92,11 @@ export function FocusScreen() {
     return () => clearInterval(t);
   }, [session]);
 
-  const scene = (mood: 'neutral' | 'happy' | 'sad') => (
+  // 남은 시간이 절반 아래로 내려가면 가끔 존다
+  const progress = session ? 1 - focusRemainingMs(session, now) / (session.minutes * 60_000) : 0;
+  const dozing = useDozing(session !== null && progress >= STUDY_CAT.dozeFromProgress);
+
+  const scene = (mood: 'neutral' | 'happy' | 'sad' | 'sleepy') => (
     <StudyScene furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={260} />
   );
 
@@ -62,7 +109,7 @@ export function FocusScreen() {
           <Text style={styles.sub}>
             {session.minutes} min focus{session.speed !== 1 ? `  ·  ${session.speed}× (dev)` : ''}
           </Text>
-          {scene('neutral')}
+          {scene(dozing ? 'sleepy' : 'neutral')}
           <Text style={styles.hint}>Keep the app open while focusing.</Text>
         </View>
         <View style={styles.bottom}>
@@ -86,10 +133,9 @@ export function FocusScreen() {
           {done ? (
             <>
               <Text style={styles.resultTitle}>Great job!</Text>
-              <Text style={styles.resultText}>
-                {result.minutes} min focused ·{' '}
-                {result.treats > 0 ? `+${result.treats} Treats` : 'Daily Treats limit reached'}
-              </Text>
+              <Text style={styles.resultText}>{result.minutes} min focused</Text>
+              {result.treats > 0 && <RewardCount amount={result.treats} />}
+              {result.capped && <Text style={styles.limitText}>{DAILY_LIMIT_MESSAGE}</Text>}
             </>
           ) : (
             <Text style={styles.resultText}>Let&apos;s finish together next time.</Text>
@@ -149,7 +195,7 @@ export function FocusScreen() {
         </View>
 
         <Text style={styles.sub}>
-          {reward > 0 ? `+${reward} Treats when you finish` : 'Daily Treats limit reached'}
+          {reward > 0 ? `+${reward} Treats when you finish` : DAILY_LIMIT_MESSAGE}
         </Text>
 
         {__DEV__ && (
@@ -208,6 +254,7 @@ const styles = StyleSheet.create({
   },
   secondaryText: { fontSize: 16, fontWeight: '600', color: '#555' },
   resultTitle: { fontSize: 24, fontWeight: '800' },
+  limitText: { fontSize: 14, fontWeight: '600', color: '#B4612A' },
   resultText: { fontSize: 16, color: '#555', textAlign: 'center', paddingHorizontal: 24 },
   pressed: { opacity: 0.7 },
 });

@@ -56,7 +56,13 @@ type GameData = {
 };
 
 export type FocusResult =
-  | { kind: 'done'; minutes: number; treats: number }
+  | {
+      kind: 'done';
+      minutes: number;
+      treats: number;
+      /** 하루 상한 때문에 원래 보상보다 적게(또는 0) 받았는지 */
+      capped: boolean;
+    }
   | { kind: 'failed'; reason: 'away' | 'gaveUp' };
 
 export type PetResult = {
@@ -172,9 +178,10 @@ export const useGameStore = create<GameState>()(
         if (!session) return;
         if (outcome === 'done') {
           const treats = get().completeStudy(session.minutes);
+          const capped = treats < studyReward(session.minutes);
           set({
             focusSession: null,
-            focusResult: { kind: 'done', minutes: session.minutes, treats },
+            focusResult: { kind: 'done', minutes: session.minutes, treats, capped },
           });
         } else {
           set({ focusSession: null, focusResult: { kind: 'failed', reason: outcome } });
