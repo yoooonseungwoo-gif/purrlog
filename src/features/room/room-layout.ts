@@ -63,3 +63,8 @@ export function perchPoint(slot: RoomSlot, item: Furniture): { x: number; y: num
   const b = itemBox(slot, item);
   return { x: b.x + item.perch.x * b.w, y: b.y + item.perch.y * b.h };
 }
+
+/** 밥그릇 자리: 아래쪽 가운데 기준점과 너비 (방 너비 대비) */
+export const BOWL_SPOT = { x: 0.22, y: 0.96, w: 0.16 };
+/** 밥 먹을 때 고양이 발 위치 */
+export const EAT_SPOT = { x: 0.36, y: 0.93 };

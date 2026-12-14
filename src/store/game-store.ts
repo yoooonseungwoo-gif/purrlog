@@ -11,6 +11,7 @@ import {
   isPatternId,
   type PatternId,
 } from '@/features/cat/appearance';
+import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness';
 import { type FocusSession } from '@/features/focus/focus-timer';
 import { type FurnitureId, furniturePrice } from '@/features/furniture/catalog';
 import type { SlotId } from '@/features/room/room-layout';
@@ -46,6 +47,8 @@ type GameData = {
   placedFurniture: Partial<Record<SlotId, FurnitureId>>;
   studySessions: StudySession[];
   /** 오늘 쓰다듬기로 오른 애정도 (하루 상한 계산용) */
+  /** cat.fullness가 기록된 시각(ms). 지금 포만감은 여기서부터 줄어든 값 */
+  fullnessAt: number;
   affectionToday: number;
   /** affectionToday가 기록된 날짜 'YYYY-MM-DD' */
   affectionDate: string;
@@ -83,6 +86,8 @@ type GameActions = {
   /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
   /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
   petCat: () => PetResult;
+  /** 밥 주기. Treats가 모자라거나 (Meal인데) 배부르면 false */
+  feedCat: (kind: FoodKind) => boolean;
   /** 가구 사기. 이미 있거나 Treats가 모자라면 false (아무것도 바뀌지 않음) */
   buyFurniture: (id: FurnitureId) => boolean;
   /** 가구를 슬롯에 놓는다. 다른 슬롯에 있던 같은 가구는 옮겨진다 */
@@ -117,6 +122,7 @@ const createInitialData = (): GameData => ({
   ownedFurniture: [],
   placedFurniture: {},
   studySessions: [],
+  fullnessAt: Date.now(),
   affectionToday: 0,
   affectionDate: todayKey(),
   lastPetDate: '',
@@ -169,6 +175,26 @@ export const useGameStore = create<GameState>()(
           treats: s.treats + treats,
         });
         return { affection, treats };
+      },
+
+      feedCat: (kind) => {
+        const s = get();
+        const now = Date.now();
+        const price = ECONOMY.foodPrice[kind];
+        const effect = ECONOMY.food[kind];
+        const fullness = currentFullness(s.cat.fullness, s.fullnessAt, now);
+        if (s.treats < price) return false;
+        if (effect.fullness > 0 && isFull(fullness)) return false;
+        set({
+          treats: s.treats - price,
+          cat: {
+            ...s.cat,
+            fullness: clamp(fullness + effect.fullness, 0, ECONOMY.fullness.max),
+            affection: s.cat.affection + effect.affection,
+          },
+          fullnessAt: now,
+        });
+        return true;
       },
 
       buyFurniture: (id) => {
@@ -245,6 +271,7 @@ export const useGameStore = create<GameState>()(
         spendTreats,
         completeStudy,
         petCat,
+        feedCat,
         buyFurniture,
         placeFurniture,
         removeFurniture,

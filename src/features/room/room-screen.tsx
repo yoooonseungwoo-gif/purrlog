@@ -5,6 +5,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TreatsBadge } from '@/components/treats-badge';
+import { ECONOMY } from '@/config/economy';
+import { currentFullness, type FoodKind, isFull, isHungry } from '@/features/food/fullness';
+import { FullnessGauge } from '@/features/food/fullness-gauge';
+import { useFeeding } from '@/features/food/use-feeding';
+import { useNow } from '@/features/food/use-now';
 import type { Mood } from '@/features/cat/cat-layers';
 import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
 import { useGameStore } from '@/store/game-store';
@@ -21,6 +26,14 @@ const MOODS: { id: Mood; label: string }[] = [
   { id: 'sleepy', label: '졸림' },
 ];
 
+/** 포만감 표시를 새로 계산하는 간격(ms) */
+const FULLNESS_REFRESH_MS = 30_000;
+
+const FOODS: { kind: FoodKind; label: string }[] = [
+  { kind: 'meal', label: 'Meal' },
+  { kind: 'snack', label: 'Snack' },
+];
+
 const tap = () => Haptics.selectionAsync().catch(() => {});
 
 export function RoomScreen() {
@@ -29,6 +42,13 @@ export function RoomScreen() {
   const placed = useGameStore((s) => s.placedFurniture);
   const placeFurniture = useGameStore((s) => s.placeFurniture);
   const removeFurniture = useGameStore((s) => s.removeFurniture);
+  const treats = useGameStore((s) => s.treats);
+  const fullnessAt = useGameStore((s) => s.fullnessAt);
+  const feedCat = useGameStore((s) => s.feedCat);
+  const now = useNow(FULLNESS_REFRESH_MS);
+  // 밥을 주면 fullnessAt이 바뀌므로 그때 바로 다시 계산된다
+  const fullness = currentFullness(cat.fullness, fullnessAt, Math.max(now, fullnessAt));
+  const { feeding, start: startFeeding } = useFeeding();
 
   const [mood, setMood] = useState<Mood>('neutral');
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
@@ -74,6 +94,21 @@ export function RoomScreen() {
     } else setDecorating(true);
   };
 
+  const feed = (kind: FoodKind) => {
+    if (feeding || !feedCat(kind)) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    startFeeding(kind);
+  };
+
+  // 표정: 밥 먹는 중 > 개발용 버튼 > 배고픔
+  const eatingMood: Mood | null =
+    feeding && (feeding.phase === 'eat' || feeding.phase === 'back')
+      ? feeding.kind === 'snack'
+        ? 'happy'
+        : 'neutral'
+      : null;
+  const shownMood: Mood = eatingMood ?? (mood !== 'neutral' ? mood : isHungry(fullness) ? 'sad' : 'neutral');
+
   const roomWidth = area ? Math.min(area.w - 24, area.h / ROOM_ASPECT) : 0;
 
   return (
@@ -95,8 +130,9 @@ export function RoomScreen() {
             width={roomWidth}
             placed={placed}
             cat={cat}
-            mood={mood}
+            mood={shownMood}
             perch={perch}
+            feeding={feeding}
             decorating={showDecorate}
             pending={pending}
             selectedSlot={selectedSlot}
@@ -114,6 +150,7 @@ export function RoomScreen() {
         <View>
           <Text style={styles.name}>{cat.name}</Text>
           <Text style={styles.stats}>Affection {cat.affection}</Text>
+          <FullnessGauge value={fullness} />
         </View>
         <Pressable
           onPress={toggleDecorate}
@@ -123,6 +160,30 @@ export function RoomScreen() {
             {showDecorate ? 'Done' : 'Decorate'}
           </Text>
         </Pressable>
+      </View>
+
+      <View style={styles.foodRow}>
+        {FOODS.map(({ kind, label }) => {
+          const price = ECONOMY.foodPrice[kind];
+          const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
+          const disabled = feeding !== null || treats < price || full;
+          return (
+            <Pressable
+              key={kind}
+              onPress={() => feed(kind)}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityState={{ disabled }}
+              accessibilityLabel={`${label}, ${price} Treats`}
+              style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
+              <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>
+                {full ? 'Full' : label}
+              </Text>
+              <View style={styles.coin} />
+              <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
+            </Pressable>
+          );
+        })}
       </View>
 
       {__DEV__ && (
@@ -178,6 +239,30 @@ const styles = StyleSheet.create({
   decorateText: { fontSize: 15, fontWeight: '700', color: '#333' },
   decorateTextOn: { color: '#fff' },
   pressed: { opacity: 0.7 },
+  foodRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingBottom: 12 },
+  foodButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: '#FFF1E2',
+    borderWidth: 1,
+    borderColor: '#F0D3B4',
+  },
+  foodDisabled: { backgroundColor: '#F2F2F2', borderColor: '#E6E6E6' },
+  foodText: { fontSize: 15, fontWeight: '700', color: '#7A4A1E' },
+  foodPrice: { fontSize: 14, fontWeight: '800', color: '#7A4A1E' },
+  foodTextDisabled: { color: '#AAA' },
+  coin: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#E8964A',
+    borderWidth: 1.5,
+    borderColor: '#B4612A',
+  },
   devRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingBottom: 16 },
   devButton: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#eee' },
   devButtonOn: { backgroundColor: '#333' },

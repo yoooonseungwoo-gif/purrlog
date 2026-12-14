@@ -57,6 +57,24 @@ export const ECONOMY = {
     meal: 3,
     snack: 8,
   },
+
+  /** 포만감 (0~100) */
+  fullness: {
+    max: 100,
+    /** 한 시간에 줄어드는 양. 7.5면 8시간에 100 → 40 */
+    decayPerHour: 7.5,
+    /** 이 값보다 낮으면 배고파서 시무룩한 표정 */
+    hungryBelow: 30,
+    /** 이 값 이상이면 배불러서 Meal을 못 준다 (Treats 낭비 방지) */
+    fullAt: 95,
+  },
+
+  /** 밥 효과 */
+  food: {
+    meal: { fullness: 35, affection: 0 },
+    /** 간식: 포만감 대신 애정도 */
+    snack: { fullness: 0, affection: 3 },
+  },
 } as const;
 
 /** 공부 분 수에 대한 보상 (상한 적용 전). 소수점은 버린다. */
