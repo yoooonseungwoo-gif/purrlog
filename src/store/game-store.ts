@@ -11,6 +11,7 @@ import {
   isPatternId,
   type PatternId,
 } from '@/features/cat/appearance';
+import { type FocusSession } from '@/features/focus/focus-timer';
 import { todayKey } from '@/utils/date';
 
 export type Cat = {
@@ -48,7 +49,15 @@ type GameData = {
   affectionDate: string;
   /** 마지막으로 쓰다듬은 날짜 (하루 첫 쓰다듬기 보상용). 없으면 '' */
   lastPetDate: string;
+  /** 진행 중인 집중 타이머. 없으면 null (앱을 껐다 켜도 이어진다) */
+  focusSession: FocusSession | null;
+  /** 끝난 집중 타이머의 결과. 확인 버튼을 누를 때까지 보여준다 */
+  focusResult: FocusResult | null;
 };
+
+export type FocusResult =
+  | { kind: 'done'; minutes: number; treats: number }
+  | { kind: 'failed'; reason: 'away' | 'gaveUp' };
 
 export type PetResult = {
   /** 이번에 오른 애정도 (상한에 걸리면 0) */
@@ -66,6 +75,12 @@ type GameActions = {
   /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
   /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
   petCat: () => PetResult;
+  startFocus: (minutes: number, speed: number) => void;
+  /** 앱이 백그라운드로 간 시각 기록 (돌아오면 null) */
+  setFocusBackgroundAt: (at: number | null) => void;
+  /** 집중 타이머를 끝낸다. 완료면 공부 보상을 준다 */
+  endFocus: (outcome: 'done' | 'away' | 'gaveUp') => void;
+  clearFocusResult: () => void;
   saveCatLook: (look: Pick<Cat, 'name' | 'furColor' | 'pattern'>) => void;
   resetData: () => void;
 };
@@ -92,6 +107,8 @@ const createInitialData = (): GameData => ({
   affectionToday: 0,
   affectionDate: todayKey(),
   lastPetDate: '',
+  focusSession: null,
+  focusResult: null,
 });
 
 export const useGameStore = create<GameState>()(
@@ -141,6 +158,31 @@ export const useGameStore = create<GameState>()(
         return { affection, treats };
       },
 
+      startFocus: (minutes, speed) =>
+        set({
+          focusSession: { minutes, startedAt: Date.now(), speed, backgroundAt: null },
+          focusResult: null,
+        }),
+
+      setFocusBackgroundAt: (at) =>
+        set((s) => (s.focusSession ? { focusSession: { ...s.focusSession, backgroundAt: at } } : {})),
+
+      endFocus: (outcome) => {
+        const session = get().focusSession;
+        if (!session) return;
+        if (outcome === 'done') {
+          const treats = get().completeStudy(session.minutes);
+          set({
+            focusSession: null,
+            focusResult: { kind: 'done', minutes: session.minutes, treats },
+          });
+        } else {
+          set({ focusSession: null, focusResult: { kind: 'failed', reason: outcome } });
+        }
+      },
+
+      clearFocusResult: () => set({ focusResult: null }),
+
       saveCatLook: (look) => set((s) => ({ catCreated: true, cat: { ...s.cat, ...look } })),
 
       resetData: () => set(createInitialData()),
@@ -165,6 +207,10 @@ export const useGameStore = create<GameState>()(
         spendTreats,
         completeStudy,
         petCat,
+        startFocus,
+        setFocusBackgroundAt,
+        endFocus,
+        clearFocusResult,
         saveCatLook,
         resetData,
         ...data

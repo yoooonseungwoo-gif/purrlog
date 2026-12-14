@@ -11,6 +11,20 @@ export const ECONOMY = {
     treatsPerSession: 10,
   },
 
+  /** 집중 타이머 목표 시간 (분) */
+  focusTime: {
+    /** 빠른 선택 버튼 */
+    presets: [15, 25, 50],
+    defaultMinutes: 25,
+    min: 5,
+    max: 120,
+    /** − / + 버튼 한 번에 바뀌는 분 */
+    step: 5,
+  },
+
+  /** 집중 중 앱을 벗어나도 실패가 아닌 시간 (초, 실제 시간) */
+  focusBackgroundGraceSeconds: 30,
+
   /** 공부로 하루에 벌 수 있는 최대 Treats */
   studyDailyCap: 80,
 

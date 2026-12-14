@@ -1,5 +1,5 @@
-import { ScreenTitle } from '@/components/screen-title';
+import { FocusScreen } from '@/features/focus/focus-screen';
 
 export default function StudyScreen() {
-  return <ScreenTitle title="Study" />;
+  return <FocusScreen />;
 }

@@ -11,6 +11,7 @@ import {
   LineArtPlaceholder,
   NeutralFacePlaceholder,
   type PlaceholderLayer,
+  SadFacePlaceholder,
   SleepyFacePlaceholder,
   TabbyPlaceholder,
   TailLinePlaceholder,
@@ -18,7 +19,7 @@ import {
   TailTabbyPlaceholder,
 } from './placeholders';
 
-export type Mood = 'neutral' | 'happy' | 'sleepy';
+export type Mood = 'neutral' | 'happy' | 'sleepy' | 'sad';
 
 type Img = ImageSource | number | null;
 
@@ -54,7 +55,7 @@ export const CAT_IMAGES: {
   eyes: null,
   eyesClosed: null,
   lineArt: null,
-  expression: { neutral: null, happy: null, sleepy: null },
+  expression: { neutral: null, happy: null, sleepy: null, sad: null },
 };
 
 /**
@@ -138,6 +139,7 @@ export const CAT_LAYERS: readonly CatLayer[] = [
       neutral: NeutralFacePlaceholder,
       happy: HappyFacePlaceholder,
       sleepy: SleepyFacePlaceholder,
+      sad: SadFacePlaceholder,
     },
   },
 ];

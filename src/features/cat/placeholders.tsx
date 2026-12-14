@@ -19,6 +19,7 @@ const EYE = '#1E1A18';
 const NOSE = '#E58A92';
 const BLUSH = '#F4A6AE';
 const MOUTH = '#C9545E';
+const TEAR = '#8EC8F0';
 
 type Box = { x: number; y: number; w: number; h: number; rotate?: number };
 
@@ -180,6 +181,27 @@ function BottomArc({ size, b, color, width }: { size: number; b: Box; color: str
   );
 }
 
+/** 위로 볼록한 호(∩). 타원의 아래쪽 절반을 잘라낸다 */
+function TopArc({ size, b, color, width }: { size: number; b: Box; color: string; width: number }) {
+  const u = size / 100;
+  return (
+    <View style={[box(size, b), styles.clip]}>
+      <View
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width: b.w * u,
+          height: b.h * 2 * u,
+          borderRadius: b.w * u,
+          borderWidth: width,
+          borderColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
 /** 감은 눈: 아래로 볼록한 선 */
 export function EyesClosedPlaceholder({ size }: PlaceholderProps) {
   const width = Math.max(1.5, size * 0.014);
@@ -227,6 +249,21 @@ export function HappyFacePlaceholder({ size }: PlaceholderProps) {
           },
         ]}
       />
+    </>
+  );
+}
+
+/** 시무룩: 처진 눈썹 + ∩ 입 */
+export function SadFacePlaceholder({ size }: PlaceholderProps) {
+  const width = Math.max(1, size * 0.01);
+  const brow = { height: Math.max(1.5, size * 0.012), backgroundColor: LINE };
+  return (
+    <>
+      <View style={[box(size, { x: 37, y: 29, w: 8, h: 1, rotate: -18 }), brow]} />
+      <View style={[box(size, { x: 55, y: 29, w: 8, h: 1, rotate: 18 }), brow]} />
+      <Nose size={size} />
+      <TopArc size={size} b={{ x: 46, y: 49, w: 8, h: 3 }} color={LINE} width={width} />
+      <Ellipse size={size} b={{ x: 60.5, y: 42, w: 2.4, h: 3.4 }} fill={TEAR} />
     </>
   );
 }

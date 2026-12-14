@@ -1,6 +1,10 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
+import { useFocusWatcher } from '@/features/focus/use-focus-watcher';
+
 export default function TabLayout() {
+  useFocusWatcher();
+
   return (
     <NativeTabs>
       <NativeTabs.Trigger name="index">
