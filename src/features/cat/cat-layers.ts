@@ -1,0 +1,119 @@
+import type { ImageSource } from 'expo-image';
+
+import type { PatternId } from './appearance';
+import {
+  BodyPlaceholder,
+  EarsPlaceholder,
+  EyesClosedPlaceholder,
+  EyesPlaceholder,
+  HappyFacePlaceholder,
+  HeadPlaceholder,
+  LineArtPlaceholder,
+  NeutralFacePlaceholder,
+  type PlaceholderLayer,
+  SleepyFacePlaceholder,
+  TabbyPlaceholder,
+  TailLinePlaceholder,
+  TailPlaceholder,
+  TailTabbyPlaceholder,
+} from './placeholders';
+
+export type Mood = 'neutral' | 'happy' | 'sleepy';
+
+type Img = ImageSource | number | null;
+
+/**
+ * 레이어별 그림. assets/cat에 PNG를 넣으면 null을 require(...)로 바꾼다.
+ * 모든 PNG는 같은 크기의 정사각형 캔버스에 그려서 그대로 겹쳐지게 한다.
+ *
+ * 예) body: require('@/assets/cat/cat_body.png'),
+ *
+ * 꼬리는 따로 흔들리므로 꼬리의 털·무늬·선화를 꼬리 레이어들에만 그린다
+ * (몸 무늬·선화 그림에는 꼬리를 넣지 않는다).
+ */
+export const CAT_IMAGES: {
+  tail: Img;
+  tailPattern: Record<PatternId, Img>;
+  tailLine: Img;
+  body: Img;
+  pattern: Record<PatternId, Img>;
+  head: Img;
+  ears: Img;
+  eyes: Img;
+  eyesClosed: Img;
+  lineArt: Img;
+  expression: Record<Mood, Img>;
+} = {
+  tail: null,
+  tailPattern: { tabby: null, solid: null },
+  tailLine: null,
+  body: null,
+  pattern: { tabby: null, solid: null },
+  head: null,
+  ears: null,
+  eyes: null,
+  eyesClosed: null,
+  lineArt: null,
+  expression: { neutral: null, happy: null, sleepy: null },
+};
+
+/**
+ * 꼬리 뿌리 위치 (캔버스 왼쪽 위 기준 %, 0~100). 꼬리는 이 점을 축으로 흔들린다.
+ * 꼬리 PNG를 넣으면 그림에 맞게 바꾼다.
+ */
+export const TAIL_PIVOT = { x: 67, y: 80 };
+
+/**
+ * 색 입히기:
+ * - 'fur'     → 털색 (tintColor)
+ * - 'pattern' → 털색에 맞는 무늬색 (tintColor)
+ * - 'none'    → 원래 색 그대로 (선화·눈·표정)
+ */
+export type LayerPaint = 'fur' | 'pattern' | 'none';
+
+/** 어떤 애니메이션을 받는지 */
+export type LayerMotion = 'tail' | 'eyesOpen' | 'eyesClosed';
+
+export type CatLayerId = keyof typeof CAT_IMAGES;
+
+type Placeholder = PlaceholderLayer | Partial<Record<string, PlaceholderLayer>>;
+
+export type CatLayer = {
+  id: CatLayerId;
+  paint: LayerPaint;
+  /** 그림이 무늬별/표정별로 다르면 그 기준 */
+  variantBy?: 'pattern' | 'mood';
+  motion?: LayerMotion;
+  /** 그림이 없을 때 그리는 임시 도형 */
+  placeholder: Placeholder;
+};
+
+/** 아래에서 위로 그리는 순서: 꼬리 → 몸 → 무늬 → 머리 → 귀 → 눈 → 선화 → 표정 */
+export const CAT_LAYERS: readonly CatLayer[] = [
+  { id: 'tail', paint: 'fur', motion: 'tail', placeholder: TailPlaceholder },
+  {
+    id: 'tailPattern',
+    paint: 'pattern',
+    variantBy: 'pattern',
+    motion: 'tail',
+    placeholder: { tabby: TailTabbyPlaceholder },
+  },
+  { id: 'tailLine', paint: 'none', motion: 'tail', placeholder: TailLinePlaceholder },
+  { id: 'body', paint: 'fur', placeholder: BodyPlaceholder },
+  { id: 'pattern', paint: 'pattern', variantBy: 'pattern', placeholder: { tabby: TabbyPlaceholder } },
+  { id: 'head', paint: 'fur', placeholder: HeadPlaceholder },
+  { id: 'ears', paint: 'fur', placeholder: EarsPlaceholder },
+  { id: 'eyes', paint: 'none', motion: 'eyesOpen', placeholder: EyesPlaceholder },
+  { id: 'eyesClosed', paint: 'none', motion: 'eyesClosed', placeholder: EyesClosedPlaceholder },
+  { id: 'lineArt', paint: 'none', placeholder: LineArtPlaceholder },
+  {
+    id: 'expression',
+    paint: 'none',
+    variantBy: 'mood',
+    placeholder: {
+      neutral: NeutralFacePlaceholder,
+      happy: HappyFacePlaceholder,
+      sleepy: SleepyFacePlaceholder,
+    },
+  },
+];

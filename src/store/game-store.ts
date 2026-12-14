@@ -1,0 +1,120 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+
+import { ECONOMY, studyReward } from '@/config/economy';
+import {
+  DEFAULT_FUR_COLOR,
+  DEFAULT_PATTERN,
+  type FurColorId,
+  isFurColorId,
+  isPatternId,
+  type PatternId,
+} from '@/features/cat/appearance';
+import { todayKey } from '@/utils/date';
+
+export type Cat = {
+  name: string;
+  furColor: FurColorId;
+  pattern: PatternId;
+  /** 0~100 */
+  fullness: number;
+  affection: number;
+};
+
+export type StudySession = {
+  /** 'YYYY-MM-DD' */
+  date: string;
+  minutes: number;
+};
+
+type GameData = {
+  cat: Cat;
+  treats: number;
+  /** 오늘 공부로 번 Treats (하루 상한 계산용) */
+  earnedToday: number;
+  /** earnedToday가 기록된 날짜 'YYYY-MM-DD' */
+  earnedDate: string;
+  /** 가진 가구 id 목록 */
+  ownedFurniture: string[];
+  /** 슬롯 id → 놓인 가구 id (없으면 null) */
+  placedFurniture: Record<string, string | null>;
+  studySessions: StudySession[];
+};
+
+type GameActions = {
+  addTreats: (amount: number) => void;
+  /** Treats가 부족하면 false를 돌려주고 아무것도 바꾸지 않는다 */
+  spendTreats: (amount: number) => boolean;
+  /** 공부 기록을 남기고, 하루 상한 안에서 보상을 준다. 실제로 받은 Treats를 돌려준다 */
+  completeStudy: (minutes: number) => number;
+  resetData: () => void;
+};
+
+export type GameState = GameData & GameActions;
+
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+const createInitialData = (): GameData => ({
+  cat: {
+    name: '나비',
+    furColor: DEFAULT_FUR_COLOR,
+    pattern: DEFAULT_PATTERN,
+    fullness: 80,
+    affection: 0,
+  },
+  treats: ECONOMY.startingTreats,
+  earnedToday: 0,
+  earnedDate: todayKey(),
+  ownedFurniture: [],
+  placedFurniture: {},
+  studySessions: [],
+});
+
+export const useGameStore = create<GameState>()(
+  persist(
+    (set, get) => ({
+      ...createInitialData(),
+
+      addTreats: (amount) => set((s) => ({ treats: s.treats + Math.max(0, amount) })),
+
+      spendTreats: (amount) => {
+        if (amount < 0 || get().treats < amount) return false;
+        set((s) => ({ treats: s.treats - amount }));
+        return true;
+      },
+
+      completeStudy: (minutes) => {
+        const today = todayKey();
+        const s = get();
+        const earnedSoFar = s.earnedDate === today ? s.earnedToday : 0;
+        const room = Math.max(0, ECONOMY.studyDailyCap - earnedSoFar);
+        const reward = clamp(studyReward(minutes), 0, room);
+        set({
+          treats: s.treats + reward,
+          earnedToday: earnedSoFar + reward,
+          earnedDate: today,
+          studySessions: [...s.studySessions, { date: today, minutes }],
+        });
+        return reward;
+      },
+
+      resetData: () => set(createInitialData()),
+    }),
+    {
+      name: 'purrlog-game',
+      version: 2,
+      migrate: (persisted, version) => {
+        const data = persisted as GameData;
+        // v1: 털색이 'orange' 같은 자유 문자열이었음 → 정의된 id로 맞춘다
+        if (version < 2 && data?.cat) {
+          if (!isFurColorId(data.cat.furColor)) data.cat.furColor = DEFAULT_FUR_COLOR;
+          if (!isPatternId(data.cat.pattern)) data.cat.pattern = DEFAULT_PATTERN;
+        }
+        return data;
+      },
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: ({ addTreats, spendTreats, completeStudy, resetData, ...data }) => data,
+    },
+  ),
+);
