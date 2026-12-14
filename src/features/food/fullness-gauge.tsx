@@ -5,7 +5,8 @@ import { ECONOMY } from '@/config/economy';
 import { isHungry } from './fullness';
 
 /** 작은 포만감 막대 ("Fullness") */
-export function FullnessGauge({ value }: { value: number }) {
+/** wide: 남는 너비를 다 쓰고 숫자(%)도 보여 준다 */
+export function FullnessGauge({ value, wide = false }: { value: number; wide?: boolean }) {
   const ratio = value / ECONOMY.fullness.max;
   const hungry = isHungry(value);
   return (
@@ -16,16 +17,20 @@ export function FullnessGauge({ value }: { value: number }) {
       accessibilityLabel="Fullness"
       accessibilityValue={{ min: 0, max: ECONOMY.fullness.max, now: Math.round(value) }}>
       <Text style={styles.label}>Fullness</Text>
-      <View style={styles.track}>
+      <View style={[styles.track, wide && styles.trackWide]}>
         <View style={[styles.fill, { width: `${ratio * 100}%` }, hungry && styles.fillHungry]} />
       </View>
+      {wide && <Text style={[styles.value, hungry && styles.valueHungry]}>{Math.round(ratio * 100)}%</Text>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  label: { fontSize: 12, color: '#888' },
+  label: { fontSize: 12, fontWeight: '600', color: '#888' },
+  trackWide: { flex: 1, width: undefined, height: 8, borderRadius: 4 },
+  value: { width: 38, textAlign: 'right', fontSize: 12, fontWeight: '700', color: '#5E8F5D', fontVariant: ['tabular-nums'] },
+  valueHungry: { color: '#C0583F' },
   track: { width: 70, height: 6, borderRadius: 3, backgroundColor: '#E6E0D8', overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 3, backgroundColor: '#7FB77E' },
   fillHungry: { backgroundColor: '#E07A5F' },

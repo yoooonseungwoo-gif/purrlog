@@ -35,6 +35,8 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Protected guard={catCreated}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="my-cat" />
+          <Stack.Screen name="study-log" />
         </Stack.Protected>
         <Stack.Protected guard={!catCreated && !onboardingSeen}>
           <Stack.Screen name="onboarding" />

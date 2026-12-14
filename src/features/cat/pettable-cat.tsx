@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 
-import { feedbackOn, haptic, useSound } from '@/features/feedback/feedback';
+import { feedbackOn, purrBuzz, useSound } from '@/features/feedback/feedback';
 import { useGameStore } from '@/store/game-store';
 
 import { type Mood, petZoneAt, type PetZone } from './cat-layers';
@@ -16,8 +16,6 @@ import { FloatUp } from './float-up';
 export const PET_FEEL = {
   /** 이만큼(px) 움직여야 탭이 아니라 문지르기로 본다 */
   minDragPx: 8,
-  /** 문지르는 동안 약한 진동 간격(ms) */
-  hapticIntervalMs: 120,
   /** 문지르는 동안 하트가 나오는 간격(ms) */
   heartIntervalMs: 300,
   /** 손을 뗀 뒤 기쁜 표정·빠른 꼬리를 유지하는 시간(ms) */
@@ -41,6 +39,8 @@ type Props = {
   /** 쓰다듬지 않을 때의 표정 */
   mood?: Mood;
   size?: number;
+  /** 고양이를 톡 탭했을 때 (문지르기가 아닐 때) */
+  onTap?: () => void;
 };
 
 /**
@@ -48,7 +48,7 @@ type Props = {
  * - 문지르기(드래그): 머리·턱이면 기쁜 표정, 등이면 꼬리를 빠르게. 진동 + 골골송 + 하트.
  * - 탭: 귀만 움찔.
  */
-export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }: Props) {
+export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, onTap }: Props) {
   const petCat = useGameStore((s) => s.petCat);
   const player = useAudioPlayer(PURR);
   const playTreats = useSound('treats');
@@ -64,13 +64,12 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }:
   const lastZone = useRef<PetZone | null>(null);
   const lastHeartAt = useRef(0);
   const nextFloatId = useRef(1);
-  const hapticTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const afterglowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 화면을 떠날 때 정리
   useEffect(
     () => () => {
-      if (hapticTimer.current) clearInterval(hapticTimer.current);
+      purrBuzz.stop();
       if (afterglowTimer.current) clearTimeout(afterglowTimer.current);
     },
     [],
@@ -93,9 +92,7 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }:
       playTreats();
     }
 
-    hapticTimer.current = setInterval(() => {
-      haptic.light();
-    }, PET_FEEL.hapticIntervalMs);
+    purrBuzz.start();
 
     // player는 React 상태가 아니라 네이티브 오디오 객체라서 속성을 바꿔도 된다 (expo-audio에 loop 옵션이 없음)
     // eslint-disable-next-line react-hooks/immutability
@@ -128,8 +125,7 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }:
   const stopPetting = () => {
     if (!petting.current) return;
     petting.current = false;
-    if (hapticTimer.current) clearInterval(hapticTimer.current);
-    hapticTimer.current = null;
+    purrBuzz.stop();
     player.pause();
 
     setZone(null);
@@ -148,7 +144,10 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }:
   const tap = useTapGesture({
     runOnJS: true,
     onActivate: (e) => {
-      if (petZoneAt((e.x / size) * 100, (e.y / size) * 100)) setEarTwitchKey((k) => k + 1);
+      if (petZoneAt((e.x / size) * 100, (e.y / size) * 100)) {
+        setEarTwitchKey((k) => k + 1);
+        onTap?.();
+      }
     },
   });
 

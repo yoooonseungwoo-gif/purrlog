@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ScreenHeader } from '@/components/screen-header';
 import { ECONOMY, studyReward } from '@/config/economy';
 import { useGameStore } from '@/store/game-store';
 import { todayKey } from '@/utils/date';
@@ -145,7 +146,12 @@ export function FocusScreen() {
               {result.capped && <Text style={styles.limitText}>{DAILY_LIMIT_MESSAGE}</Text>}
             </>
           ) : (
-            <Text style={styles.resultText}>Let&apos;s finish together next time.</Text>
+            <>
+              <Text style={styles.resultText}>Let&apos;s finish together next time.</Text>
+              {result.loggedMinutes > 0 && (
+                <Text style={styles.loggedText}>{result.loggedMinutes} min added to your study log</Text>
+              )}
+            </>
           )}
         </View>
         <View style={styles.bottom}>
@@ -166,7 +172,7 @@ export function FocusScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <Text style={styles.title}>Study</Text>
+      <ScreenHeader title="Study" />
       <View style={styles.center}>{scene('neutral')}</View>
 
       <View style={styles.bottom}>
@@ -226,7 +232,6 @@ const ACCENT = '#E8964A';
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  title: { fontSize: 28, fontWeight: '700', textAlign: 'center', marginTop: 16 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   bottom: { paddingHorizontal: 24, paddingBottom: 24, gap: 14 },
   timer: { fontSize: 72, fontWeight: '800', fontVariant: ['tabular-nums'] },
@@ -261,6 +266,7 @@ const styles = StyleSheet.create({
   },
   secondaryText: { fontSize: 16, fontWeight: '600', color: '#555' },
   resultTitle: { fontSize: 24, fontWeight: '800' },
+  loggedText: { fontSize: 14, color: '#888' },
   limitText: { fontSize: 14, fontWeight: '600', color: '#B4612A' },
   resultText: { fontSize: 16, color: '#555', textAlign: 'center', paddingHorizontal: 24 },
   pressed: { opacity: 0.7 },

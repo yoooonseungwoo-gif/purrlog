@@ -41,6 +41,16 @@ export function judgeFocus(s: FocusSession, now: number): FocusVerdict {
   return now >= endsAt ? 'done' : 'running';
 }
 
+/**
+ * 실제로 집중한 분 (배율 적용, 내림). 앱을 나가 있었다면 나간 순간까지만 센다.
+ * 목표 시간을 넘지 않는다.
+ */
+export function focusedMinutes(s: FocusSession, now: number): number {
+  const until = Math.min(s.backgroundAt ?? now, now, focusEndsAt(s));
+  const minutes = Math.floor(((until - s.startedAt) * s.speed) / 60_000);
+  return Math.max(0, Math.min(s.minutes, minutes));
+}
+
 /** 1:05:09 / 24:59 */
 export function formatRemaining(ms: number): string {
   const total = Math.ceil(ms / 1000);

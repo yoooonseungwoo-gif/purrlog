@@ -28,8 +28,19 @@ export const ECONOMY = {
   /** 공부로 하루에 벌 수 있는 최대 Treats */
   studyDailyCap: 80,
 
-  /** 명상 1분당 Treats */
+  /** 명상 1분당 Treats (끝까지 했을 때만. 하루 상한은 공부와 같이 쓴다) */
   meditationTreatsPerMinute: 2,
+
+  /** 함께 쉬기(호흡 명상) 시간 설정 */
+  meditation: {
+    presets: [3, 5, 10],
+    defaultMinutes: 5,
+    minMinutes: 1,
+    maxMinutes: 30,
+    /** 들숨·날숨 길이(초) */
+    inhaleSeconds: { default: 4, min: 2, max: 10 },
+    exhaleSeconds: { default: 6, min: 2, max: 12 },
+  },
 
   /** 하루 첫 쓰다듬기 보상 */
   firstPetOfDayTreats: 2,
@@ -78,6 +89,10 @@ export const ECONOMY = {
 } as const;
 
 /** 공부 분 수에 대한 보상 (상한 적용 전). 소수점은 버린다. */
+export function meditationReward(minutes: number): number {
+  return Math.floor(Math.max(0, minutes) * ECONOMY.meditationTreatsPerMinute);
+}
+
 export function studyReward(minutes: number): number {
   const { sessionMinutes, treatsPerSession } = ECONOMY.focus;
   return Math.floor((Math.max(0, minutes) * treatsPerSession) / sessionMinutes);

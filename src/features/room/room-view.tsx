@@ -4,6 +4,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
+  FadeOut,
+  ZoomIn,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -19,6 +21,7 @@ import { FoodBowl } from '@/features/food/food-bowl';
 import { FEED_TIMING, type Feeding } from '@/features/food/use-feeding';
 import { furnitureById, type Furniture, type FurnitureId } from '@/features/furniture/catalog';
 import { FurniturePreview } from '@/features/furniture/furniture-preview';
+import type { Bubble } from '@/features/talk/use-cat-talk';
 
 import {
   BOWL_SPOT,
@@ -45,6 +48,8 @@ const BOB_WALK = 0.25;
 /** 먹을 때 고개를 숙이는 듯 아래로 움직이는 거리(px)와 한 번 걸리는 시간(ms) */
 const EAT_BOB_PX = 4;
 const EAT_BOB_MS = 220;
+/** 말풍선 아래쪽이 고양이 그림 아래에서 이만큼(그림 크기 대비) 위에 온다 (귀 바로 위) */
+const BUBBLE_ABOVE = 0.9;
 
 type Placed = Partial<Record<SlotId, FurnitureId>>;
 
@@ -57,6 +62,9 @@ type Props = {
   perch: SlotId | null;
   /** 밥 주기 연출 중이면 그 단계 */
   feeding: Feeding | null;
+  /** 고양이 말풍선 */
+  bubble: Bubble | null;
+  onCatTap: () => void;
   decorating: boolean;
   /** 가게에서 고른 가구: 맞는 슬롯을 강조하고, 누르면 바로 놓는다 */
   pending: Furniture | null;
@@ -81,6 +89,8 @@ export function RoomView({
   mood,
   perch,
   feeding,
+  bubble,
+  onCatTap,
   decorating,
   pending,
   selectedSlot,
@@ -134,6 +144,8 @@ export function RoomView({
         placed={placed}
         target={feeding && (feeding.phase === 'walk' || feeding.phase === 'eat') ? EAT_SPOT : null}
         eating={feeding?.phase === 'eat'}
+        bubble={bubble}
+        onTap={onCatTap}
       />
 
       {feeding?.phase === 'eat' && (
@@ -221,9 +233,11 @@ type RoomCatProps = {
   /** 정해진 자리로 보낼 때 (밥 먹으러 갈 때). 없으면 타워 또는 평소 자리 */
   target: { x: number; y: number } | null;
   eating: boolean;
+  bubble: Bubble | null;
+  onTap: () => void;
 };
 
-function RoomCat({ W, H, cat, mood, perch, placed, target, eating }: RoomCatProps) {
+function RoomCat({ W, H, cat, mood, perch, placed, target, eating, bubble, onTap }: RoomCatProps) {
   const tower = perch ? furnitureById(placed[perch] ?? '') : undefined;
   const towerSpot = perch && tower ? perchPoint(ROOM_SLOTS[perch], tower) : null;
   const spot = target ?? towerSpot ?? CAT_SPOT;
@@ -272,7 +286,20 @@ function RoomCat({ W, H, cat, mood, perch, placed, target, eating }: RoomCatProp
   return (
     <Animated.View
       style={[styles.cat, { width: size, height: size, transformOrigin: `50% ${CAT_FEET_Y * 100}%` }, style]}>
-      <PettableCat furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={size} />
+      <PettableCat furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={size} onTap={onTap} />
+      {bubble && (
+        <View style={[styles.bubbleSpot, { bottom: size * BUBBLE_ABOVE }]} pointerEvents="none">
+          <Animated.View
+            key={bubble.id}
+            entering={ZoomIn.duration(180)}
+            exiting={FadeOut.duration(200)}
+            style={styles.bubble}
+            accessibilityLiveRegion="polite">
+            <Text style={styles.bubbleText}>{bubble.text}</Text>
+            <View style={styles.bubbleTail} />
+          </Animated.View>
+        </View>
+      )}
     </Animated.View>
   );
 }
@@ -295,6 +322,29 @@ const styles = StyleSheet.create({
   sill: { position: 'absolute', backgroundColor: '#FFFFFF', borderRadius: 3 },
   flat: { borderRadius: 999 },
   cat: { position: 'absolute', left: 0, top: 0 },
+  bubbleSpot: { position: 'absolute', left: -80, right: -80, alignItems: 'center' },
+  bubble: {
+    maxWidth: 200,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: '#fff',
+    borderWidth: 1.5,
+    borderColor: '#3B2A22',
+  },
+  bubbleText: { fontSize: 14, fontWeight: '600', color: '#3B2A22', textAlign: 'center' },
+  bubbleTail: {
+    position: 'absolute',
+    bottom: -6,
+    alignSelf: 'center',
+    width: 10,
+    height: 10,
+    backgroundColor: '#fff',
+    borderRightWidth: 1.5,
+    borderBottomWidth: 1.5,
+    borderColor: '#3B2A22',
+    transform: [{ rotate: '45deg' }],
+  },
   floatText: { fontSize: 16, fontWeight: '800', color: '#C0392B' },
   slot: { borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   slotEmpty: {

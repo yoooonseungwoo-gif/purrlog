@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { TreatsBadge } from '@/components/treats-badge';
+import { ScreenHeader } from '@/components/screen-header';
 import { ECONOMY } from '@/config/economy';
 import { currentFullness, type FoodKind, isFull, isHungry } from '@/features/food/fullness';
 import { FullnessGauge } from '@/features/food/fullness-gauge';
 import { useFeeding } from '@/features/food/use-feeding';
 import { useNow } from '@/features/food/use-now';
 import { haptic, useSound } from '@/features/feedback/feedback';
+import { useCatTalk } from '@/features/talk/use-cat-talk';
 import type { Mood } from '@/features/cat/cat-layers';
 import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
 import { useGameStore } from '@/store/game-store';
@@ -114,16 +115,16 @@ export function RoomScreen() {
       : null;
   const shownMood: Mood = eatingMood ?? (mood !== 'neutral' ? mood : isHungry(fullness) ? 'sad' : 'neutral');
 
+  const { bubble, tap: tapCat } = useCatTalk({
+    hungry: isHungry(fullness),
+    idleEnabled: !showDecorate && feeding === null,
+  });
+
   const roomWidth = area ? Math.min(area.w - 24, area.h / ROOM_ASPECT) : 0;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Room</Text>
-        <View style={styles.badgeSpot}>
-          <TreatsBadge />
-        </View>
-      </View>
+      <ScreenHeader title="Room" />
 
       <Text style={styles.hint}>
         {pending ? `Pick a spot for ${pending.name}` : showDecorate ? 'Tap + to add, tap furniture to remove' : ' '}
@@ -138,6 +139,8 @@ export function RoomScreen() {
             mood={shownMood}
             perch={perch}
             feeding={feeding}
+            bubble={bubble}
+            onCatTap={tapCat}
             decorating={showDecorate}
             pending={pending}
             selectedSlot={selectedSlot}
@@ -151,44 +154,51 @@ export function RoomScreen() {
         )}
       </View>
 
-      <View style={styles.bar}>
-        <View>
-          <Text style={styles.name}>{cat.name}</Text>
-          <Text style={styles.stats}>Affection {cat.affection}</Text>
-          <FullnessGauge value={fullness} />
+      <View style={styles.card}>
+        <View style={styles.cardTop}>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1}>
+              {cat.name}
+            </Text>
+            <Text style={styles.affection} accessibilityLabel={`Affection ${cat.affection}`}>
+              ♥ {cat.affection}
+            </Text>
+          </View>
+          <Pressable
+            onPress={toggleDecorate}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.decorate, showDecorate && styles.decorateOn, pressed && styles.pressed]}>
+            <Text style={[styles.decorateText, showDecorate && styles.decorateTextOn]}>
+              {showDecorate ? 'Done' : 'Decorate'}
+            </Text>
+          </Pressable>
         </View>
-        <Pressable
-          onPress={toggleDecorate}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.decorate, showDecorate && styles.decorateOn, pressed && styles.pressed]}>
-          <Text style={[styles.decorateText, showDecorate && styles.decorateTextOn]}>
-            {showDecorate ? 'Done' : 'Decorate'}
-          </Text>
-        </Pressable>
-      </View>
 
-      <View style={styles.foodRow}>
-        {FOODS.map(({ kind, label }) => {
-          const price = ECONOMY.foodPrice[kind];
-          const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
-          const disabled = feeding !== null || treats < price || full;
-          return (
-            <Pressable
-              key={kind}
-              onPress={() => feed(kind)}
-              disabled={disabled}
-              accessibilityRole="button"
-              accessibilityState={{ disabled }}
-              accessibilityLabel={`${label}, ${price} Treats`}
-              style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
-              <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>
-                {full ? 'Full' : label}
-              </Text>
-              <View style={styles.coin} />
-              <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
-            </Pressable>
-          );
-        })}
+        <FullnessGauge value={fullness} wide />
+
+        <View style={styles.foodRow}>
+          {FOODS.map(({ kind, label }) => {
+            const price = ECONOMY.foodPrice[kind];
+            const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
+            const disabled = feeding !== null || treats < price || full;
+            return (
+              <Pressable
+                key={kind}
+                onPress={() => feed(kind)}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityState={{ disabled }}
+                accessibilityLabel={`${label}, ${price} Treats`}
+                style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
+                <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>
+                  {full ? 'Full' : label}
+                </Text>
+                <View style={styles.coin} />
+                <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
 
       {__DEV__ && (
@@ -225,32 +235,37 @@ export function RoomScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: { marginTop: 16, justifyContent: 'center' },
-  title: { fontSize: 28, fontWeight: '700', textAlign: 'center' },
-  badgeSpot: { position: 'absolute', right: 16 },
   hint: { textAlign: 'center', fontSize: 13, color: '#B4612A', fontWeight: '600', marginTop: 6 },
   area: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+  /** 방과 같은 좌우 여백(12)으로 맞춘 아래 카드 */
+  card: {
+    marginHorizontal: 12,
+    marginTop: 10,
+    marginBottom: 10,
+    padding: 14,
+    gap: 12,
+    borderRadius: 16,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#EFE6DB',
   },
-  name: { fontSize: 18, fontWeight: '600' },
-  stats: { fontSize: 13, color: '#888' },
-  decorate: { paddingVertical: 10, paddingHorizontal: 18, borderRadius: 12, backgroundColor: '#eee' },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  nameRow: { flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: 10 },
+  name: { flexShrink: 1, fontSize: 20, fontWeight: '700', color: '#3B2A22' },
+  affection: { fontSize: 14, fontWeight: '700', color: '#D9576B' },
+  decorate: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#F2EEE9' },
   decorateOn: { backgroundColor: '#E8964A' },
-  decorateText: { fontSize: 15, fontWeight: '700', color: '#333' },
+  decorateText: { fontSize: 14, fontWeight: '700', color: '#5A4636' },
   decorateTextOn: { color: '#fff' },
   pressed: { opacity: 0.7 },
-  foodRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingBottom: 12 },
+  foodRow: { flexDirection: 'row', gap: 10 },
   foodButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 18,
+    paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: '#FFF1E2',
     borderWidth: 1,
@@ -268,9 +283,9 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#B4612A',
   },
-  devRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingBottom: 16 },
-  devButton: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#eee' },
+  devRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, paddingBottom: 10 },
+  devButton: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#eee' },
   devButtonOn: { backgroundColor: '#333' },
-  devText: { color: '#333' },
+  devText: { fontSize: 12, color: '#333' },
   devTextOn: { color: '#fff' },
 });

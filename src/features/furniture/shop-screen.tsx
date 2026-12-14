@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { TreatsBadge } from '@/components/treats-badge';
+import { ScreenHeader } from '@/components/screen-header';
 import { haptic, useSound } from '@/features/feedback/feedback';
 import { useGameStore } from '@/store/game-store';
 
@@ -12,12 +12,7 @@ import { FurniturePreview } from './furniture-preview';
 export function ShopScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Shop</Text>
-        <View style={styles.badgeSpot}>
-          <TreatsBadge />
-        </View>
-      </View>
+      <ScreenHeader title="Shop" />
       <FlatList
         data={FURNITURE}
         keyExtractor={(item) => item.id}
@@ -97,9 +92,6 @@ function ShopCard({ item }: { item: Furniture }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: { marginTop: 16, marginBottom: 8, justifyContent: 'center' },
-  title: { fontSize: 28, fontWeight: '700', textAlign: 'center' },
-  badgeSpot: { position: 'absolute', right: 16 },
   list: { paddingHorizontal: 16, paddingBottom: 24, gap: 12 },
   columns: { gap: 12 },
   card: {

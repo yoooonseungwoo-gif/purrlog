@@ -1,7 +1,9 @@
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BackHeader } from '@/components/back-header';
 import { CatCreator } from '@/features/cat/cat-creator';
 import { useGameStore } from '@/store/game-store';
 
@@ -30,12 +32,19 @@ export default function MyCatScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <Text style={styles.title}>My Cat</Text>
+      <BackHeader title="My Cat" />
       <CatCreator
         onSaved={() => setSavedAt(Date.now())}
         footer={
           <View style={styles.footer}>
             {savedAt !== null && <Text style={styles.saved}>Saved!</Text>}
+            <Pressable
+              onPress={() => router.push('/study-log')}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}>
+              <Text style={styles.settingLabel}>Study log</Text>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
             <View style={styles.settingRow}>
               <Text style={styles.settingLabel}>Sound & vibration</Text>
               <Switch
@@ -63,7 +72,6 @@ export default function MyCatScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  title: { fontSize: 28, fontWeight: '700', textAlign: 'center', marginTop: 16 },
   footer: { alignItems: 'center', gap: 12, marginTop: 12 },
   settingRow: {
     flexDirection: 'row',
@@ -79,6 +87,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#eee',
   },
+  chevron: { fontSize: 24, lineHeight: 26, color: '#999' },
   settingLabel: { fontSize: 16, fontWeight: '600', color: '#333' },
   saved: { fontSize: 15, fontWeight: '600', color: '#2E8B57' },
   devArea: { alignItems: 'center', gap: 12, marginTop: 32 },

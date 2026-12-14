@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { ECONOMY, studyReward } from '@/config/economy';
+import { ECONOMY, meditationReward, studyReward } from '@/config/economy';
 import {
   DEFAULT_FUR_COLOR,
   DEFAULT_PATTERN,
@@ -12,7 +12,7 @@ import {
   type PatternId,
 } from '@/features/cat/appearance';
 import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness';
-import { type FocusSession } from '@/features/focus/focus-timer';
+import { type FocusSession, focusedMinutes } from '@/features/focus/focus-timer';
 import { type FurnitureId, furniturePrice } from '@/features/furniture/catalog';
 import type { SlotId } from '@/features/room/room-layout';
 import { todayKey } from '@/utils/date';
@@ -30,6 +30,8 @@ export type StudySession = {
   /** 'YYYY-MM-DD' */
   date: string;
   minutes: number;
+  /** 중간에 그만둔 세션이면 false (그만둔 순간까지의 시간만 남는다). 없으면 끝까지 한 세션 */
+  completed?: boolean;
 };
 
 type GameData = {
@@ -45,14 +47,17 @@ type GameData = {
   ownedFurniture: FurnitureId[];
   /** 슬롯 id → 놓인 가구 id */
   placedFurniture: Partial<Record<SlotId, FurnitureId>>;
+  /** 끝까지 마친 공부 기록 (Study log에 쓴다) */
   studySessions: StudySession[];
-  /** 오늘 쓰다듬기로 오른 애정도 (하루 상한 계산용) */
   /** 처음 켰을 때 안내 3장을 봤는지 (Skip 포함) */
   onboardingSeen: boolean;
   /** 설정: 소리와 진동 */
   soundOn: boolean;
+  /** 마지막으로 앱을 본 시각(ms). 0이면 아직 없음. 오랜만 인사에 쓴다 */
+  lastVisitAt: number;
   /** cat.fullness가 기록된 시각(ms). 지금 포만감은 여기서부터 줄어든 값 */
   fullnessAt: number;
+  /** 오늘 쓰다듬기로 오른 애정도 (하루 상한 계산용) */
   affectionToday: number;
   /** affectionToday가 기록된 날짜 'YYYY-MM-DD' */
   affectionDate: string;
@@ -72,7 +77,12 @@ export type FocusResult =
       /** 하루 상한 때문에 원래 보상보다 적게(또는 0) 받았는지 */
       capped: boolean;
     }
-  | { kind: 'failed'; reason: 'away' | 'gaveUp' };
+  | {
+      kind: 'failed';
+      reason: 'away' | 'gaveUp';
+      /** 그만두기 전까지 집중해서 Study log에 남은 분 */
+      loggedMinutes: number;
+    };
 
 export type PetResult = {
   /** 이번에 오른 애정도 (상한에 걸리면 0) */
@@ -87,11 +97,15 @@ type GameActions = {
   spendTreats: (amount: number) => boolean;
   /** 공부 기록을 남기고, 하루 상한 안에서 보상을 준다. 실제로 받은 Treats를 돌려준다 */
   completeStudy: (minutes: number) => number;
+  /** 함께 쉬기(명상)를 끝까지 했을 때 보상. 공부와 같은 하루 상한. 받은 Treats를 돌려준다 */
+  completeRest: (minutes: number) => number;
   /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
   /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
   petCat: () => PetResult;
   finishOnboarding: () => void;
   setSoundOn: (on: boolean) => void;
+  /** 지금 앱을 보고 있다고 기록 */
+  touchVisit: () => void;
   /** 밥 주기. Treats가 모자라거나 (Meal인데) 배부르면 false */
   feedCat: (kind: FoodKind) => boolean;
   /** 가구 사기. 이미 있거나 Treats가 모자라면 false (아무것도 바뀌지 않음) */
@@ -130,6 +144,7 @@ const createInitialData = (): GameData => ({
   studySessions: [],
   onboardingSeen: false,
   soundOn: true,
+  lastVisitAt: 0,
   fullnessAt: Date.now(),
   affectionToday: 0,
   affectionDate: todayKey(),
@@ -149,6 +164,16 @@ export const useGameStore = create<GameState>()(
         if (amount < 0 || get().treats < amount) return false;
         set((s) => ({ treats: s.treats - amount }));
         return true;
+      },
+
+      completeRest: (minutes) => {
+        const today = todayKey();
+        const s = get();
+        const earnedSoFar = s.earnedDate === today ? s.earnedToday : 0;
+        const room = Math.max(0, ECONOMY.studyDailyCap - earnedSoFar);
+        const reward = clamp(meditationReward(minutes), 0, room);
+        set({ treats: s.treats + reward, earnedToday: earnedSoFar + reward, earnedDate: today });
+        return reward;
       },
 
       completeStudy: (minutes) => {
@@ -187,6 +212,7 @@ export const useGameStore = create<GameState>()(
 
       finishOnboarding: () => set({ onboardingSeen: true }),
       setSoundOn: (on) => set({ soundOn: on }),
+      touchVisit: () => set({ lastVisitAt: Date.now() }),
 
       feedCat: (kind) => {
         const s = get();
@@ -252,7 +278,16 @@ export const useGameStore = create<GameState>()(
             focusResult: { kind: 'done', minutes: session.minutes, treats, capped },
           });
         } else {
-          set({ focusSession: null, focusResult: { kind: 'failed', reason: outcome } });
+          // 보상은 없지만, 집중한 시간만큼은 Study log에 남긴다
+          const loggedMinutes = focusedMinutes(session, Date.now());
+          set((s) => ({
+            focusSession: null,
+            focusResult: { kind: 'failed', reason: outcome, loggedMinutes },
+            studySessions:
+              loggedMinutes > 0
+                ? [...s.studySessions, { date: todayKey(), minutes: loggedMinutes, completed: false }]
+                : s.studySessions,
+          }));
         }
       },
 
@@ -281,9 +316,11 @@ export const useGameStore = create<GameState>()(
         addTreats,
         spendTreats,
         completeStudy,
+        completeRest,
         petCat,
         finishOnboarding,
         setSoundOn,
+        touchVisit,
         feedCat,
         buyFurniture,
         placeFurniture,

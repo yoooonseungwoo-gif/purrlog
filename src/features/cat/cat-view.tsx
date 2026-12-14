@@ -5,6 +5,7 @@ import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
+  type SharedValue,
   useSharedValue,
   withRepeat,
   withSequence,
@@ -32,6 +33,9 @@ export const CAT_MOTION = {
     maxScaleY: 1.015,
     /** 한 번 들이쉬고 내쉬는 데 걸리는 시간(ms) */
     periodMs: 3000,
+    /** 명상처럼 밖에서 숨쉬기를 움직일 때 깊게 들이쉰 배율 (배가 부푸는 느낌) */
+    deepScaleX: 1.04,
+    deepScaleY: 1.06,
   },
   /** 눈 깜빡임: 무작위 간격으로 감은 눈 그림으로 잠깐 교체 */
   blink: {
@@ -77,6 +81,8 @@ type Props = {
   tailFast?: boolean;
   /** 값이 바뀔 때마다 귀를 움찔한다 (0이면 안 함) */
   earTwitchKey?: number;
+  /** 밖에서 숨쉬기를 움직일 때 (0 = 날숨 끝, 1 = 들숨 끝). 없으면 평소처럼 천천히 숨쉰다 */
+  breathDrive?: SharedValue<number>;
   style?: StyleProp<ViewStyle>;
 };
 
@@ -88,6 +94,7 @@ export function CatView({
   size = 240,
   tailFast = false,
   earTwitchKey = 0,
+  breathDrive,
   style,
 }: Props) {
   const fur = FUR_COLORS[isFurColorId(furColor) ? furColor : DEFAULT_FUR_COLOR];
@@ -101,7 +108,12 @@ export function CatView({
   // 눈 그림은 한 번에 하나만 그린다 (졸림이거나 깜빡이는 중이면 감은 눈)
   const eyesClosed = sleepy || blinking;
 
-  const breathStyle = useAnimatedStyle(() => ({ transform: [{ scaleY: breath.value }] }));
+  const breathStyle = useAnimatedStyle(() => {
+    if (!breathDrive) return { transform: [{ scaleY: breath.value }] };
+    const { deepScaleX, deepScaleY } = CAT_MOTION.breath;
+    const d = breathDrive.value;
+    return { transform: [{ scaleX: 1 + (deepScaleX - 1) * d }, { scaleY: 1 + (deepScaleY - 1) * d }] };
+  });
   const tailStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${tail.value}deg` }] }));
   const earsStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (-earLift.value * CAT_MOTION.earTwitch.liftPercent * size) / 100 }],
