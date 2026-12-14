@@ -1,6 +1,8 @@
-import { NativeTabs } from 'expo-router/native-tabs';
+import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useSyncExternalStore } from 'react';
+import { StyleSheet } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useGameStore } from '@/store/game-store';
 
@@ -17,6 +19,7 @@ function useStoreHydrated() {
 
 export default function RootLayout() {
   const hydrated = useStoreHydrated();
+  const catCreated = useGameStore((s) => s.catCreated);
 
   useEffect(() => {
     if (hydrated) SplashScreen.hideAsync();
@@ -25,24 +28,21 @@ export default function RootLayout() {
   // 저장된 데이터를 불러오기 전에는 스플래시 화면을 유지한다
   if (!hydrated) return null;
 
+  // 고양이가 없으면 만들기 화면만, 있으면 탭만 열린다
   return (
-    <NativeTabs>
-      <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>Room</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} md="home" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="study">
-        <NativeTabs.Trigger.Label>Study</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'timer', selected: 'timer' }} md="timer" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="shop">
-        <NativeTabs.Trigger.Label>Shop</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'bag', selected: 'bag.fill' }} md="shopping_bag" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="my-cat">
-        <NativeTabs.Trigger.Label>My Cat</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'pawprint', selected: 'pawprint.fill' }} md="pets" />
-      </NativeTabs.Trigger>
-    </NativeTabs>
+    <GestureHandlerRootView style={styles.root}>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Protected guard={catCreated}>
+          <Stack.Screen name="(tabs)" />
+        </Stack.Protected>
+        <Stack.Protected guard={!catCreated}>
+          <Stack.Screen name="create-cat" />
+        </Stack.Protected>
+      </Stack>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+});

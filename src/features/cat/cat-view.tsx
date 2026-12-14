@@ -1,5 +1,5 @@
 import { Image, type ImageSource } from 'expo-image';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -46,6 +46,18 @@ export const CAT_MOTION = {
     angleDeg: 8,
     /** 왼쪽 끝 → 오른쪽 끝 → 왼쪽 끝 한 바퀴 시간(ms) */
     periodMs: 4000,
+    /** 빠르게 흔들 때 (등을 쓰다듬을 때) */
+    fastAngleDeg: 12,
+    fastPeriodMs: 600,
+  },
+  /** 귀 움찔: 위로 살짝 올라갔다 내려오기를 반복 */
+  earTwitch: {
+    /** 올라가는 높이 (캔버스 크기의 %) */
+    liftPercent: 2,
+    /** 한 번 올라가거나 내려오는 시간(ms) */
+    stepMs: 70,
+    /** 움찔 횟수 */
+    times: 2,
   },
 } as const;
 // ───────────────────────────────────────────────
@@ -61,23 +73,39 @@ type Props = {
   mood?: Mood;
   /** 캔버스 한 변(px). 기본 240 */
   size?: number;
+  /** true면 꼬리를 빠르게 흔든다 */
+  tailFast?: boolean;
+  /** 값이 바뀔 때마다 귀를 움찔한다 (0이면 안 함) */
+  earTwitchKey?: number;
   style?: StyleProp<ViewStyle>;
 };
 
 /** 부위별 레이어를 같은 크기 캔버스에 겹쳐서 고양이를 그린다 */
-export function CatView({ furColor, pattern, mood = 'neutral', size = 240, style }: Props) {
+export function CatView({
+  furColor,
+  pattern,
+  mood = 'neutral',
+  size = 240,
+  tailFast = false,
+  earTwitchKey = 0,
+  style,
+}: Props) {
   const fur = FUR_COLORS[isFurColorId(furColor) ? furColor : DEFAULT_FUR_COLOR];
   const patternId = isPatternId(pattern) ? pattern : DEFAULT_PATTERN;
   const sleepy = mood === 'sleepy';
 
   const breath = useBreathing();
-  const tail = useTailSwing();
-  const blink = useBlink(!sleepy);
+  const tail = useTailSwing(tailFast);
+  const earLift = useEarTwitch(earTwitchKey);
+  const blinking = useBlink(!sleepy);
+  // 눈 그림은 한 번에 하나만 그린다 (졸림이거나 깜빡이는 중이면 감은 눈)
+  const eyesClosed = sleepy || blinking;
 
   const breathStyle = useAnimatedStyle(() => ({ transform: [{ scaleY: breath.value }] }));
   const tailStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${tail.value}deg` }] }));
-  const eyesOpenStyle = useAnimatedStyle(() => ({ opacity: 1 - blink.value }));
-  const eyesClosedStyle = useAnimatedStyle(() => ({ opacity: blink.value }));
+  const earsStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: (-earLift.value * CAT_MOTION.earTwitch.liftPercent * size) / 100 }],
+  }));
 
   return (
     <Animated.View
@@ -94,26 +122,24 @@ export function CatView({ furColor, pattern, mood = 'neutral', size = 240, style
                 {content}
               </Animated.View>
             );
+          case 'ears':
+            return (
+              <Animated.View key={layer.id} style={[styles.fill, earsStyle]}>
+                {content}
+              </Animated.View>
+            );
           case 'eyesOpen':
-            if (sleepy) return null;
-            return (
-              <Animated.View key={layer.id} style={[styles.fill, eyesOpenStyle]}>
-                {content}
-              </Animated.View>
-            );
+            if (eyesClosed) return null;
+            break;
           case 'eyesClosed':
-            return (
-              <Animated.View key={layer.id} style={[styles.fill, !sleepy && eyesClosedStyle]}>
-                {content}
-              </Animated.View>
-            );
-          default:
-            return (
-              <View key={layer.id} style={styles.fill}>
-                {content}
-              </View>
-            );
+            if (!eyesClosed) return null;
+            break;
         }
+        return (
+          <View key={layer.id} style={styles.fill}>
+            {content}
+          </View>
+        );
       })}
     </Animated.View>
   );
@@ -131,39 +157,49 @@ function useBreathing() {
   return v;
 }
 
-function useTailSwing() {
+function useTailSwing(fast: boolean) {
   const v = useSharedValue(0);
   useEffect(() => {
-    const { angleDeg, periodMs } = CAT_MOTION.tail;
-    const half = periodMs / 2;
+    const t = CAT_MOTION.tail;
+    const angle = fast ? t.fastAngleDeg : t.angleDeg;
+    const half = (fast ? t.fastPeriodMs : t.periodMs) / 2;
     v.value = withSequence(
-      // 가운데에서 한쪽 끝으로 먼저 이동한 뒤 좌우 반복
-      withTiming(-angleDeg, { duration: half / 2, easing: smooth }),
-      withRepeat(withTiming(angleDeg, { duration: half, easing: smooth }), -1, true),
+      // 지금 위치에서 한쪽 끝으로 먼저 이동한 뒤 좌우 반복
+      withTiming(-angle, { duration: half / 2, easing: smooth }),
+      withRepeat(withTiming(angle, { duration: half, easing: smooth }), -1, true),
     );
     return () => cancelAnimation(v);
-  }, [v]);
+  }, [fast, v]);
   return v;
 }
 
-/** 0 = 뜬 눈, 1 = 감은 눈 */
-function useBlink(enabled: boolean) {
+/** 0 = 제자리, 1 = 가장 높이 올라감 */
+function useEarTwitch(key: number) {
   const v = useSharedValue(0);
   useEffect(() => {
-    if (!enabled) {
-      cancelAnimation(v);
-      v.value = 0;
-      return;
-    }
+    if (!key) return;
+    const { stepMs, times } = CAT_MOTION.earTwitch;
+    v.value = withRepeat(
+      withSequence(withTiming(1, { duration: stepMs }), withTiming(0, { duration: stepMs })),
+      times,
+    );
+  }, [key, v]);
+  return v;
+}
+
+/** 무작위 간격으로 잠깐 true(눈 감음)가 된다. 그림을 바로 바꾸는 것이라 애니메이션은 쓰지 않는다 */
+function useBlink(enabled: boolean) {
+  const [blinking, setBlinking] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
     const { minIntervalMs, maxIntervalMs, closedMs } = CAT_MOTION.blink;
-    // 그림을 바로 바꾸는 것이라 애니메이션 없이 켰다 끈다
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
       const wait = minIntervalMs + Math.random() * (maxIntervalMs - minIntervalMs);
       timer = setTimeout(() => {
-        v.value = 1;
+        setBlinking(true);
         timer = setTimeout(() => {
-          v.value = 0;
+          setBlinking(false);
           schedule();
         }, closedMs);
       }, wait);
@@ -171,10 +207,10 @@ function useBlink(enabled: boolean) {
     schedule();
     return () => {
       clearTimeout(timer);
-      v.value = 0;
+      setBlinking(false);
     };
-  }, [enabled, v]);
-  return v;
+  }, [enabled]);
+  return enabled && blinking;
 }
 
 // ── 레이어 그리기 ──

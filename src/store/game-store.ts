@@ -29,6 +29,8 @@ export type StudySession = {
 };
 
 type GameData = {
+  /** 고양이 만들기를 마쳤는지. false면 앱을 켜자마자 만들기 화면이 나온다 */
+  catCreated: boolean;
   cat: Cat;
   treats: number;
   /** 오늘 공부로 번 Treats (하루 상한 계산용) */
@@ -40,6 +42,19 @@ type GameData = {
   /** 슬롯 id → 놓인 가구 id (없으면 null) */
   placedFurniture: Record<string, string | null>;
   studySessions: StudySession[];
+  /** 오늘 쓰다듬기로 오른 애정도 (하루 상한 계산용) */
+  affectionToday: number;
+  /** affectionToday가 기록된 날짜 'YYYY-MM-DD' */
+  affectionDate: string;
+  /** 마지막으로 쓰다듬은 날짜 (하루 첫 쓰다듬기 보상용). 없으면 '' */
+  lastPetDate: string;
+};
+
+export type PetResult = {
+  /** 이번에 오른 애정도 (상한에 걸리면 0) */
+  affection: number;
+  /** 이번에 받은 Treats (하루 첫 쓰다듬기가 아니면 0) */
+  treats: number;
 };
 
 type GameActions = {
@@ -48,6 +63,10 @@ type GameActions = {
   spendTreats: (amount: number) => boolean;
   /** 공부 기록을 남기고, 하루 상한 안에서 보상을 준다. 실제로 받은 Treats를 돌려준다 */
   completeStudy: (minutes: number) => number;
+  /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
+  /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
+  petCat: () => PetResult;
+  saveCatLook: (look: Pick<Cat, 'name' | 'furColor' | 'pattern'>) => void;
   resetData: () => void;
 };
 
@@ -56,8 +75,9 @@ export type GameState = GameData & GameActions;
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
 const createInitialData = (): GameData => ({
+  catCreated: false,
   cat: {
-    name: '나비',
+    name: '',
     furColor: DEFAULT_FUR_COLOR,
     pattern: DEFAULT_PATTERN,
     fullness: 80,
@@ -69,6 +89,9 @@ const createInitialData = (): GameData => ({
   ownedFurniture: [],
   placedFurniture: {},
   studySessions: [],
+  affectionToday: 0,
+  affectionDate: todayKey(),
+  lastPetDate: '',
 });
 
 export const useGameStore = create<GameState>()(
@@ -99,11 +122,32 @@ export const useGameStore = create<GameState>()(
         return reward;
       },
 
+      petCat: () => {
+        const today = todayKey();
+        const s = get();
+        const gainedSoFar = s.affectionDate === today ? s.affectionToday : 0;
+        const affection = Math.min(
+          ECONOMY.petAffectionPerStroke,
+          Math.max(0, ECONOMY.petAffectionDailyCap - gainedSoFar),
+        );
+        const treats = s.lastPetDate === today ? 0 : ECONOMY.firstPetOfDayTreats;
+        set({
+          cat: { ...s.cat, affection: s.cat.affection + affection },
+          affectionToday: gainedSoFar + affection,
+          affectionDate: today,
+          lastPetDate: today,
+          treats: s.treats + treats,
+        });
+        return { affection, treats };
+      },
+
+      saveCatLook: (look) => set((s) => ({ catCreated: true, cat: { ...s.cat, ...look } })),
+
       resetData: () => set(createInitialData()),
     }),
     {
       name: 'purrlog-game',
-      version: 2,
+      version: 3,
       migrate: (persisted, version) => {
         const data = persisted as GameData;
         // v1: 털색이 'orange' 같은 자유 문자열이었음 → 정의된 id로 맞춘다
@@ -111,10 +155,20 @@ export const useGameStore = create<GameState>()(
           if (!isFurColorId(data.cat.furColor)) data.cat.furColor = DEFAULT_FUR_COLOR;
           if (!isPatternId(data.cat.pattern)) data.cat.pattern = DEFAULT_PATTERN;
         }
+        // v3: catCreated 추가. 예전 데이터는 고양이를 직접 만든 적이 없으므로 만들기 화면부터 보여준다
+        if (version < 3 && data) data.catCreated = false;
         return data;
       },
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: ({ addTreats, spendTreats, completeStudy, resetData, ...data }) => data,
+      partialize: ({
+        addTreats,
+        spendTreats,
+        completeStudy,
+        petCat,
+        saveCatLook,
+        resetData,
+        ...data
+      }) => data,
     },
   ),
 );

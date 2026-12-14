@@ -63,6 +63,30 @@ export const CAT_IMAGES: {
  */
 export const TAIL_PIVOT = { x: 67, y: 80 };
 
+export type PetZone = 'head' | 'chin' | 'back';
+
+/**
+ * 쓰다듬기 영역 (캔버스 기준 %, 0~100). 타원으로 정하고, 위에서부터 먼저 맞는 영역을 쓴다.
+ * 고양이 PNG를 넣으면 그림에 맞게 바꾼다.
+ */
+export const PET_ZONES: readonly { zone: PetZone; cx: number; cy: number; rx: number; ry: number }[] = [
+  { zone: 'chin', cx: 50, cy: 52, rx: 14, ry: 8 },
+  { zone: 'head', cx: 50, cy: 39, rx: 22, ry: 21 },
+  { zone: 'head', cx: 50, cy: 18, rx: 22, ry: 10 }, // 귀
+  { zone: 'back', cx: 50, cy: 72, rx: 28, ry: 20 },
+  { zone: 'back', cx: 76, cy: 64, rx: 10, ry: 21 }, // 꼬리
+];
+
+/** 캔버스 안의 위치(%)가 어느 영역인지. 고양이 밖이면 null */
+export function petZoneAt(xPercent: number, yPercent: number): PetZone | null {
+  for (const z of PET_ZONES) {
+    const dx = (xPercent - z.cx) / z.rx;
+    const dy = (yPercent - z.cy) / z.ry;
+    if (dx * dx + dy * dy <= 1) return z.zone;
+  }
+  return null;
+}
+
 /**
  * 색 입히기:
  * - 'fur'     → 털색 (tintColor)
@@ -72,7 +96,7 @@ export const TAIL_PIVOT = { x: 67, y: 80 };
 export type LayerPaint = 'fur' | 'pattern' | 'none';
 
 /** 어떤 애니메이션을 받는지 */
-export type LayerMotion = 'tail' | 'eyesOpen' | 'eyesClosed';
+export type LayerMotion = 'tail' | 'ears' | 'eyesOpen' | 'eyesClosed';
 
 export type CatLayerId = keyof typeof CAT_IMAGES;
 
@@ -102,7 +126,7 @@ export const CAT_LAYERS: readonly CatLayer[] = [
   { id: 'body', paint: 'fur', placeholder: BodyPlaceholder },
   { id: 'pattern', paint: 'pattern', variantBy: 'pattern', placeholder: { tabby: TabbyPlaceholder } },
   { id: 'head', paint: 'fur', placeholder: HeadPlaceholder },
-  { id: 'ears', paint: 'fur', placeholder: EarsPlaceholder },
+  { id: 'ears', paint: 'fur', motion: 'ears', placeholder: EarsPlaceholder },
   { id: 'eyes', paint: 'none', motion: 'eyesOpen', placeholder: EyesPlaceholder },
   { id: 'eyesClosed', paint: 'none', motion: 'eyesClosed', placeholder: EyesClosedPlaceholder },
   { id: 'lineArt', paint: 'none', placeholder: LineArtPlaceholder },

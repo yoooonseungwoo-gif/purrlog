@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { Mood } from '@/features/cat/cat-layers';
-import { CatView } from '@/features/cat/cat-view';
+import { PettableCat } from '@/features/cat/pettable-cat';
 import { useGameStore } from '@/store/game-store';
 
 // 개발용: 표정 확인 버튼
@@ -15,14 +15,19 @@ const MOODS: { id: Mood; label: string }[] = [
 
 export default function RoomScreen() {
   const cat = useGameStore((s) => s.cat);
+  const treats = useGameStore((s) => s.treats);
   const [mood, setMood] = useState<Mood>('neutral');
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <Text style={styles.title}>Room</Text>
       <View style={styles.center}>
-        <CatView furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={260} />
+        <PettableCat furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={260} />
         <Text style={styles.name}>{cat.name}</Text>
+        {/* 개발용: 쓰다듬기 결과 확인 */}
+        <Text style={styles.stats}>
+          Affection {cat.affection} · Treats {treats}
+        </Text>
       </View>
       <View style={styles.devRow}>
         {MOODS.map((m) => (
@@ -43,6 +48,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 28, fontWeight: '700', textAlign: 'center', marginTop: 16 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   name: { fontSize: 18, fontWeight: '600' },
+  stats: { fontSize: 13, color: '#888' },
   devRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingBottom: 24 },
   devButton: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#eee' },
   devButtonOn: { backgroundColor: '#333' },

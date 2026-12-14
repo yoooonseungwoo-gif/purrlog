@@ -21,3 +21,12 @@ export const DEFAULT_PATTERN: PatternId = 'tabby';
 export const isFurColorId = (v: unknown): v is FurColorId =>
   typeof v === 'string' && v in FUR_COLORS;
 export const isPatternId = (v: unknown): v is PatternId => typeof v === 'string' && v in PATTERNS;
+
+/** 고양이 이름 글자 수 */
+export const CAT_NAME_MAX_LENGTH = 12;
+
+/** 앞뒤 공백을 뺀 이름이 1~CAT_NAME_MAX_LENGTH 글자인지 */
+export function isValidCatName(name: string): boolean {
+  const length = Array.from(name.trim()).length;
+  return length >= 1 && length <= CAT_NAME_MAX_LENGTH;
+}

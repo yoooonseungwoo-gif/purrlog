@@ -156,13 +156,37 @@ export function TailLinePlaceholder({ size }: PlaceholderProps) {
   return <Ellipse size={size} b={TAIL} stroke={LINE} />;
 }
 
+/**
+ * 아래로 볼록한 호(∪). 테두리 있는 타원을 그리고 위쪽 절반을 잘라낸다.
+ * b는 보이는 부분(타원의 아래 절반)의 위치와 크기.
+ */
+function BottomArc({ size, b, color, width }: { size: number; b: Box; color: string; width: number }) {
+  const u = size / 100;
+  return (
+    <View style={[box(size, b), styles.clip]}>
+      <View
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: -b.h * u,
+          width: b.w * u,
+          height: b.h * 2 * u,
+          borderRadius: b.w * u,
+          borderWidth: width,
+          borderColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
 /** 감은 눈: 아래로 볼록한 선 */
 export function EyesClosedPlaceholder({ size }: PlaceholderProps) {
-  const line = { borderBottomColor: EYE, borderWidth: Math.max(1.5, size * 0.014) };
+  const width = Math.max(1.5, size * 0.014);
   return (
     <>
-      <View style={[box(size, { x: 37.5, y: 34, w: 8, h: 6 }), styles.bottomArc, line]} />
-      <View style={[box(size, { x: 54.5, y: 34, w: 8, h: 6 }), styles.bottomArc, line]} />
+      <BottomArc size={size} b={{ x: 37.5, y: 36, w: 8, h: 4 }} color={EYE} width={width} />
+      <BottomArc size={size} b={{ x: 54.5, y: 36, w: 8, h: 4 }} color={EYE} width={width} />
     </>
   );
 }
@@ -173,12 +197,12 @@ function Nose({ size }: { size: number }) {
 
 /** 기본: ω 입 */
 export function NeutralFacePlaceholder({ size }: PlaceholderProps) {
-  const line = { borderBottomColor: LINE, borderWidth: Math.max(1, size * 0.01) };
+  const width = Math.max(1, size * 0.01);
   return (
     <>
       <Nose size={size} />
-      <View style={[box(size, { x: 44, y: 46, w: 6, h: 5 }), styles.bottomArc, line]} />
-      <View style={[box(size, { x: 50, y: 46, w: 6, h: 5 }), styles.bottomArc, line]} />
+      <BottomArc size={size} b={{ x: 44, y: 48, w: 6, h: 3 }} color={LINE} width={width} />
+      <BottomArc size={size} b={{ x: 50, y: 48, w: 6, h: 3 }} color={LINE} width={width} />
     </>
   );
 }
@@ -225,12 +249,6 @@ export function SleepyFacePlaceholder({ size }: PlaceholderProps) {
 }
 
 const styles = StyleSheet.create({
-  // 아래쪽 반원 테두리만 보이게 하는 호 (ω 입, 감은 눈)
-  bottomArc: {
-    borderTopColor: 'transparent',
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderRadius: 100,
-  },
+  clip: { overflow: 'hidden' },
   z: { color: LINE, fontWeight: '700' },
 });

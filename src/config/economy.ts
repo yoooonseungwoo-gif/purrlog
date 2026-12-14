@@ -20,6 +20,12 @@ export const ECONOMY = {
   /** 하루 첫 쓰다듬기 보상 */
   firstPetOfDayTreats: 2,
 
+  /** 쓰다듬기 한 번(문지르기 한 번)에 오르는 애정도 */
+  petAffectionPerStroke: 1,
+
+  /** 쓰다듬기로 하루에 올릴 수 있는 최대 애정도 */
+  petAffectionDailyCap: 10,
+
   /** 음식 가격 (Treats) */
   foodPrice: {
     meal: 3,
