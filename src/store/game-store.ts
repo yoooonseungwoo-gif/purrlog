@@ -12,6 +12,8 @@ import {
   type PatternId,
 } from '@/features/cat/appearance';
 import { type FocusSession } from '@/features/focus/focus-timer';
+import { type FurnitureId, furniturePrice } from '@/features/furniture/catalog';
+import type { SlotId } from '@/features/room/room-layout';
 import { todayKey } from '@/utils/date';
 
 export type Cat = {
@@ -39,9 +41,9 @@ type GameData = {
   /** earnedToday가 기록된 날짜 'YYYY-MM-DD' */
   earnedDate: string;
   /** 가진 가구 id 목록 */
-  ownedFurniture: string[];
-  /** 슬롯 id → 놓인 가구 id (없으면 null) */
-  placedFurniture: Record<string, string | null>;
+  ownedFurniture: FurnitureId[];
+  /** 슬롯 id → 놓인 가구 id */
+  placedFurniture: Partial<Record<SlotId, FurnitureId>>;
   studySessions: StudySession[];
   /** 오늘 쓰다듬기로 오른 애정도 (하루 상한 계산용) */
   affectionToday: number;
@@ -81,6 +83,11 @@ type GameActions = {
   /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
   /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
   petCat: () => PetResult;
+  /** 가구 사기. 이미 있거나 Treats가 모자라면 false (아무것도 바뀌지 않음) */
+  buyFurniture: (id: FurnitureId) => boolean;
+  /** 가구를 슬롯에 놓는다. 다른 슬롯에 있던 같은 가구는 옮겨진다 */
+  placeFurniture: (slot: SlotId, id: FurnitureId) => void;
+  removeFurniture: (slot: SlotId) => void;
   startFocus: (minutes: number, speed: number) => void;
   /** 앱이 백그라운드로 간 시각 기록 (돌아오면 null) */
   setFocusBackgroundAt: (at: number | null) => void;
@@ -164,6 +171,30 @@ export const useGameStore = create<GameState>()(
         return { affection, treats };
       },
 
+      buyFurniture: (id) => {
+        const s = get();
+        const price = furniturePrice(id);
+        if (s.ownedFurniture.includes(id) || s.treats < price) return false;
+        set({ treats: s.treats - price, ownedFurniture: [...s.ownedFurniture, id] });
+        return true;
+      },
+
+      placeFurniture: (slot, id) =>
+        set((s) => {
+          if (!s.ownedFurniture.includes(id)) return {};
+          const next = { ...s.placedFurniture };
+          for (const key of Object.keys(next) as SlotId[]) if (next[key] === id) delete next[key];
+          next[slot] = id;
+          return { placedFurniture: next };
+        }),
+
+      removeFurniture: (slot) =>
+        set((s) => {
+          const next = { ...s.placedFurniture };
+          delete next[slot];
+          return { placedFurniture: next };
+        }),
+
       startFocus: (minutes, speed) =>
         set({
           focusSession: { minutes, startedAt: Date.now(), speed, backgroundAt: null },
@@ -214,6 +245,9 @@ export const useGameStore = create<GameState>()(
         spendTreats,
         completeStudy,
         petCat,
+        buyFurniture,
+        placeFurniture,
+        removeFurniture,
         startFocus,
         setFocusBackgroundAt,
         endFocus,

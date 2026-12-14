@@ -40,6 +40,18 @@ export const ECONOMY = {
   /** 쓰다듬기로 하루에 올릴 수 있는 최대 애정도 */
   petAffectionDailyCap: 10,
 
+  /** 가구 가격 (Treats). 키는 src/features/furniture/catalog.ts의 가구 id */
+  furniturePrice: {
+    cushion: 30,
+    plant: 40,
+    rug: 60,
+    picture_frame: 80,
+    scratcher: 100,
+    cat_cave: 150,
+    small_cat_tower: 200,
+    big_cat_tower: 400,
+  },
+
   /** 음식 가격 (Treats) */
   foodPrice: {
     meal: 3,

@@ -1,0 +1,186 @@
+import * as Haptics from 'expo-haptics';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { TreatsBadge } from '@/components/treats-badge';
+import type { Mood } from '@/features/cat/cat-layers';
+import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
+import { useGameStore } from '@/store/game-store';
+
+import { FurniturePicker } from './furniture-picker';
+import { ROOM_ASPECT, SLOT_DRAW_ORDER, type SlotId } from './room-layout';
+import { RoomView } from './room-view';
+import { useCatPerch } from './use-cat-perch';
+
+// 개발용: 표정 확인 버튼
+const MOODS: { id: Mood; label: string }[] = [
+  { id: 'neutral', label: '기본' },
+  { id: 'happy', label: '기쁨' },
+  { id: 'sleepy', label: '졸림' },
+];
+
+const tap = () => Haptics.selectionAsync().catch(() => {});
+
+export function RoomScreen() {
+  const cat = useGameStore((s) => s.cat);
+  const owned = useGameStore((s) => s.ownedFurniture);
+  const placed = useGameStore((s) => s.placedFurniture);
+  const placeFurniture = useGameStore((s) => s.placeFurniture);
+  const removeFurniture = useGameStore((s) => s.removeFurniture);
+
+  const [mood, setMood] = useState<Mood>('neutral');
+  const [area, setArea] = useState<{ w: number; h: number } | null>(null);
+  const [decorating, setDecorating] = useState(false);
+  const [selectedSlot, setSelectedSlot] = useState<SlotId | null>(null);
+  const [pickerSlot, setPickerSlot] = useState<SlotId | null>(null);
+
+  // 가게의 'Place in room'으로 왔을 때: 그 가구를 놓을 자리를 고르는 중
+  const { place } = useLocalSearchParams<{ place?: string }>();
+  const pendingItem = furnitureById(place ?? '');
+  const pending = pendingItem && owned.includes(pendingItem.id) ? pendingItem : null;
+  const clearPending = () => router.setParams({ place: undefined });
+
+  const towerSlots = SLOT_DRAW_ORDER.filter((id) => !!furnitureById(placed[id] ?? '')?.perch);
+  const { perch, togglePerch } = useCatPerch(towerSlots);
+
+  const showDecorate = decorating || pending !== null;
+
+  const place_ = (slot: SlotId, id: FurnitureId) => {
+    placeFurniture(slot, id);
+    tap();
+  };
+
+  const onSlotPress = (slot: SlotId) => {
+    if (pending) {
+      place_(slot, pending.id);
+      setDecorating(true);
+      clearPending();
+      return;
+    }
+    if (placed[slot]) setSelectedSlot((s) => (s === slot ? null : slot));
+    else {
+      setSelectedSlot(null);
+      setPickerSlot(slot);
+    }
+  };
+
+  const toggleDecorate = () => {
+    if (showDecorate) {
+      setDecorating(false);
+      setSelectedSlot(null);
+      if (pending) clearPending();
+    } else setDecorating(true);
+  };
+
+  const roomWidth = area ? Math.min(area.w - 24, area.h / ROOM_ASPECT) : 0;
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Room</Text>
+        <View style={styles.badgeSpot}>
+          <TreatsBadge />
+        </View>
+      </View>
+
+      <Text style={styles.hint}>
+        {pending ? `Pick a spot for ${pending.name}` : showDecorate ? 'Tap + to add, tap furniture to remove' : ' '}
+      </Text>
+
+      <View style={styles.area} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+        {roomWidth > 0 && (
+          <RoomView
+            width={roomWidth}
+            placed={placed}
+            cat={cat}
+            mood={mood}
+            perch={perch}
+            decorating={showDecorate}
+            pending={pending}
+            selectedSlot={selectedSlot}
+            onSlotPress={onSlotPress}
+            onRemove={(slot) => {
+              removeFurniture(slot);
+              setSelectedSlot(null);
+              tap();
+            }}
+          />
+        )}
+      </View>
+
+      <View style={styles.bar}>
+        <View>
+          <Text style={styles.name}>{cat.name}</Text>
+          <Text style={styles.stats}>Affection {cat.affection}</Text>
+        </View>
+        <Pressable
+          onPress={toggleDecorate}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.decorate, showDecorate && styles.decorateOn, pressed && styles.pressed]}>
+          <Text style={[styles.decorateText, showDecorate && styles.decorateTextOn]}>
+            {showDecorate ? 'Done' : 'Decorate'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {__DEV__ && (
+        <View style={styles.devRow}>
+          {MOODS.map((m) => (
+            <Pressable
+              key={m.id}
+              onPress={() => setMood(m.id)}
+              style={[styles.devButton, mood === m.id && styles.devButtonOn]}>
+              <Text style={[styles.devText, mood === m.id && styles.devTextOn]}>{m.label}</Text>
+            </Pressable>
+          ))}
+          {towerSlots.length > 0 && (
+            <Pressable onPress={togglePerch} style={[styles.devButton, perch && styles.devButtonOn]}>
+              <Text style={[styles.devText, perch && styles.devTextOn]}>타워</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      <FurniturePicker
+        slot={pickerSlot}
+        owned={owned}
+        placed={placed}
+        onClose={() => setPickerSlot(null)}
+        onPick={(id) => {
+          if (pickerSlot) place_(pickerSlot, id);
+          setPickerSlot(null);
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: { marginTop: 16, justifyContent: 'center' },
+  title: { fontSize: 28, fontWeight: '700', textAlign: 'center' },
+  badgeSpot: { position: 'absolute', right: 16 },
+  hint: { textAlign: 'center', fontSize: 13, color: '#B4612A', fontWeight: '600', marginTop: 6 },
+  area: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  name: { fontSize: 18, fontWeight: '600' },
+  stats: { fontSize: 13, color: '#888' },
+  decorate: { paddingVertical: 10, paddingHorizontal: 18, borderRadius: 12, backgroundColor: '#eee' },
+  decorateOn: { backgroundColor: '#E8964A' },
+  decorateText: { fontSize: 15, fontWeight: '700', color: '#333' },
+  decorateTextOn: { color: '#fff' },
+  pressed: { opacity: 0.7 },
+  devRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingBottom: 16 },
+  devButton: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#eee' },
+  devButtonOn: { backgroundColor: '#333' },
+  devText: { color: '#333' },
+  devTextOn: { color: '#fff' },
+});

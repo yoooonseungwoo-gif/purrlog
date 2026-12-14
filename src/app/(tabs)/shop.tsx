@@ -1,5 +1,5 @@
-import { ScreenTitle } from '@/components/screen-title';
+import { ShopScreen } from '@/features/furniture/shop-screen';
 
-export default function ShopScreen() {
-  return <ScreenTitle title="Shop" />;
+export default function ShopTab() {
+  return <ShopScreen />;
 }

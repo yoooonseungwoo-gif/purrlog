@@ -54,6 +54,8 @@ function useDozing(enabled: boolean) {
 
 /** 개발용 시간 배율 (출시 빌드에서는 스위치가 보이지 않는다) */
 const DEV_SPEED = 60;
+/** 개발용: 스위치를 켤 때마다 바로 들어오는 Treats (하루 상한과 무관) */
+const DEV_BONUS_TREATS = 10_000;
 /** 남은 시간 표시를 새로 그리는 간격(ms). 시간 계산과는 관계없다 */
 const DISPLAY_REFRESH_MS = 250;
 
@@ -83,6 +85,11 @@ export function FocusScreen() {
 
   const [minutes, setMinutes] = useState<number>(ECONOMY.focusTime.defaultMinutes);
   const [devFast, setDevFast] = useState(false);
+  const addTreats = useGameStore((s) => s.addTreats);
+  const toggleDev = (on: boolean) => {
+    setDevFast(on);
+    if (on) addTreats(DEV_BONUS_TREATS);
+  };
   const [now, setNow] = useState(nowMs);
 
   // 진행 중일 때만 표시 갱신
@@ -200,8 +207,8 @@ export function FocusScreen() {
 
         {__DEV__ && (
           <View style={styles.devRow}>
-            <Text style={styles.devText}>{DEV_SPEED}× speed (dev)</Text>
-            <Switch value={devFast} onValueChange={setDevFast} />
+            <Text style={styles.devText}>{DEV_SPEED}× speed · +{DEV_BONUS_TREATS} Treats (dev)</Text>
+            <Switch value={devFast} onValueChange={toggleDev} />
           </View>
         )}
 
