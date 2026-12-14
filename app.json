@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "cat-app",
+    "name": "PurrLog",
     "slug": "cat-app",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -11,6 +11,7 @@
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.purrlog.catapp",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
