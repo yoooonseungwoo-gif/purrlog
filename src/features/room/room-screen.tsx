@@ -1,6 +1,5 @@
-import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -10,6 +9,7 @@ import { currentFullness, type FoodKind, isFull, isHungry } from '@/features/foo
 import { FullnessGauge } from '@/features/food/fullness-gauge';
 import { useFeeding } from '@/features/food/use-feeding';
 import { useNow } from '@/features/food/use-now';
+import { haptic, useSound } from '@/features/feedback/feedback';
 import type { Mood } from '@/features/cat/cat-layers';
 import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
 import { useGameStore } from '@/store/game-store';
@@ -34,7 +34,7 @@ const FOODS: { kind: FoodKind; label: string }[] = [
   { kind: 'snack', label: 'Snack' },
 ];
 
-const tap = () => Haptics.selectionAsync().catch(() => {});
+const tap = haptic.select;
 
 export function RoomScreen() {
   const cat = useGameStore((s) => s.cat);
@@ -49,6 +49,11 @@ export function RoomScreen() {
   // 밥을 주면 fullnessAt이 바뀌므로 그때 바로 다시 계산된다
   const fullness = currentFullness(cat.fullness, fullnessAt, Math.max(now, fullnessAt));
   const { feeding, start: startFeeding } = useFeeding();
+  const playEat = useSound('eat');
+  const eatingNow = feeding?.phase === 'eat';
+  useEffect(() => {
+    if (eatingNow) playEat();
+  }, [eatingNow, playEat]);
 
   const [mood, setMood] = useState<Mood>('neutral');
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
@@ -96,7 +101,7 @@ export function RoomScreen() {
 
   const feed = (kind: FoodKind) => {
     if (feeding || !feedCat(kind)) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    haptic.light();
     startFeeding(kind);
   };
 

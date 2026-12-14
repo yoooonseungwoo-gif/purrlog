@@ -47,6 +47,10 @@ type GameData = {
   placedFurniture: Partial<Record<SlotId, FurnitureId>>;
   studySessions: StudySession[];
   /** 오늘 쓰다듬기로 오른 애정도 (하루 상한 계산용) */
+  /** 처음 켰을 때 안내 3장을 봤는지 (Skip 포함) */
+  onboardingSeen: boolean;
+  /** 설정: 소리와 진동 */
+  soundOn: boolean;
   /** cat.fullness가 기록된 시각(ms). 지금 포만감은 여기서부터 줄어든 값 */
   fullnessAt: number;
   affectionToday: number;
@@ -86,6 +90,8 @@ type GameActions = {
   /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
   /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
   petCat: () => PetResult;
+  finishOnboarding: () => void;
+  setSoundOn: (on: boolean) => void;
   /** 밥 주기. Treats가 모자라거나 (Meal인데) 배부르면 false */
   feedCat: (kind: FoodKind) => boolean;
   /** 가구 사기. 이미 있거나 Treats가 모자라면 false (아무것도 바뀌지 않음) */
@@ -122,6 +128,8 @@ const createInitialData = (): GameData => ({
   ownedFurniture: [],
   placedFurniture: {},
   studySessions: [],
+  onboardingSeen: false,
+  soundOn: true,
   fullnessAt: Date.now(),
   affectionToday: 0,
   affectionDate: todayKey(),
@@ -176,6 +184,9 @@ export const useGameStore = create<GameState>()(
         });
         return { affection, treats };
       },
+
+      finishOnboarding: () => set({ onboardingSeen: true }),
+      setSoundOn: (on) => set({ soundOn: on }),
 
       feedCat: (kind) => {
         const s = get();
@@ -271,6 +282,8 @@ export const useGameStore = create<GameState>()(
         spendTreats,
         completeStudy,
         petCat,
+        finishOnboarding,
+        setSoundOn,
         feedCat,
         buyFurniture,
         placeFurniture,

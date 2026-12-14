@@ -1,9 +1,9 @@
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TreatsBadge } from '@/components/treats-badge';
+import { haptic, useSound } from '@/features/feedback/feedback';
 import { useGameStore } from '@/store/game-store';
 
 import { FURNITURE, type Furniture, furniturePrice, SLOT_LABEL } from './catalog';
@@ -34,13 +34,15 @@ function ShopCard({ item }: { item: Furniture }) {
   const owned = useGameStore((s) => s.ownedFurniture.includes(item.id));
   const treats = useGameStore((s) => s.treats);
   const buyFurniture = useGameStore((s) => s.buyFurniture);
+  const playBuy = useSound('buy');
 
   const price = furniturePrice(item.id);
   const affordable = treats >= price;
 
   const buy = () => {
     if (buyFurniture(item.id)) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      haptic.success();
+      playBuy();
     }
   };
 

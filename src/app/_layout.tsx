@@ -20,6 +20,7 @@ function useStoreHydrated() {
 export default function RootLayout() {
   const hydrated = useStoreHydrated();
   const catCreated = useGameStore((s) => s.catCreated);
+  const onboardingSeen = useGameStore((s) => s.onboardingSeen);
 
   useEffect(() => {
     if (hydrated) SplashScreen.hideAsync();
@@ -28,14 +29,17 @@ export default function RootLayout() {
   // 저장된 데이터를 불러오기 전에는 스플래시 화면을 유지한다
   if (!hydrated) return null;
 
-  // 고양이가 없으면 만들기 화면만, 있으면 탭만 열린다
+  // 처음: 안내 3장 → 고양이 만들기. 고양이가 있으면 탭만 열린다
   return (
     <GestureHandlerRootView style={styles.root}>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Protected guard={catCreated}>
           <Stack.Screen name="(tabs)" />
         </Stack.Protected>
-        <Stack.Protected guard={!catCreated}>
+        <Stack.Protected guard={!catCreated && !onboardingSeen}>
+          <Stack.Screen name="onboarding" />
+        </Stack.Protected>
+        <Stack.Protected guard={!catCreated && onboardingSeen}>
           <Stack.Screen name="create-cat" />
         </Stack.Protected>
       </Stack>

@@ -1,9 +1,9 @@
 import { useAudioPlayer } from 'expo-audio';
-import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 
+import { feedbackOn, haptic, useSound } from '@/features/feedback/feedback';
 import { useGameStore } from '@/store/game-store';
 
 import { type Mood, petZoneAt, type PetZone } from './cat-layers';
@@ -51,6 +51,7 @@ type Props = {
 export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }: Props) {
   const petCat = useGameStore((s) => s.petCat);
   const player = useAudioPlayer(PURR);
+  const playTreats = useSound('treats');
 
   /** 지금 문지르고 있는 영역 */
   const [zone, setZone] = useState<PetZone | null>(null);
@@ -87,17 +88,22 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260 }:
     setAfterglow(null);
 
     const result = petCat();
-    if (result.treats > 0) addFloat(size / 2, size * 0.1, `+${result.treats} Treats`, 'reward');
+    if (result.treats > 0) {
+      addFloat(size / 2, size * 0.1, `+${result.treats} Treats`, 'reward');
+      playTreats();
+    }
 
     hapticTimer.current = setInterval(() => {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      haptic.light();
     }, PET_FEEL.hapticIntervalMs);
 
     // player는 React 상태가 아니라 네이티브 오디오 객체라서 속성을 바꿔도 된다 (expo-audio에 loop 옵션이 없음)
     // eslint-disable-next-line react-hooks/immutability
     player.loop = true;
-    player.seekTo(0);
-    player.play();
+    if (feedbackOn()) {
+      player.seekTo(0);
+      player.play();
+    }
     lastHeartAt.current = 0;
     moveFinger(x, y);
   };

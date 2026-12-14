@@ -8,6 +8,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { useSound } from '@/features/feedback/feedback';
+
 // ───────────────────────────────────────────────
 // 보상 숫자 연출 수치
 // ───────────────────────────────────────────────
@@ -30,6 +32,11 @@ export function RewardCount({ amount }: Props) {
   const [shown, setShown] = useState(0);
   const rise = useSharedValue(0);
   const pop = useSharedValue(1);
+  const playTreats = useSound('treats');
+
+  useEffect(() => {
+    playTreats();
+  }, [playTreats]);
 
   useEffect(() => {
     const { countMs, popScale } = REWARD_COUNT;
