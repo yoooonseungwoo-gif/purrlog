@@ -1,13 +1,13 @@
-import { CAT_SPOT } from './room-layout';
+import { CAT_SPOT, ROOM_COUNT } from './room-layout';
 
 // ───────────────────────────────────────────────
 // 원근: 고양이가 가까이 올수록 크게, 발도 아래쪽에 보인다
 // ───────────────────────────────────────────────
 export const PERSPECTIVE = {
   /** 아주 멀리(크기 0)일 때 발이 닿는 높이 (방 높이 비율). 바닥이 끝나는 벽 근처 */
-  horizonY: 0.66,
-  /** 크기 1(가운데 자리)일 때 발이 horizonY보다 이만큼 아래 → 0.66 + 0.24 = 0.9 = CAT_SPOT.y */
-  feetPerDepth: CAT_SPOT.y - 0.66,
+  horizonY: 0.734,
+  /** 크기 1(가운데 자리)일 때 발이 horizonY보다 이만큼 아래 → 발이 CAT_SPOT.y에 온다 */
+  feetPerDepth: CAT_SPOT.y - 0.734,
 } as const;
 
 /** 크기(깊이) → 발 높이 */
@@ -22,6 +22,8 @@ export const CAT_WANDER = {
   /** 한 번 움직인 뒤 쉬는 시간 (무작위 범위, ms) */
   restMinMs: 4000,
   restMaxMs: 10_000,
+  /** 옆방(왼쪽이나 오른쪽)으로 건너갈 확률 */
+  otherRoomChance: 0.2,
   /** 다음에 가운데로 돌아와 주인을 바라볼 확률 (가운데가 아닐 때) */
   centerChance: 0.3,
   /** 화면 쪽으로 성큼 다가와 얼굴을 크게 보여 줄 확률 (가까이 있지 않을 때) */
@@ -29,7 +31,7 @@ export const CAT_WANDER = {
   /** 탭하거나 쓰다듬은 뒤 그 자리에 머무는 시간(ms) */
   holdAfterTouchMs: 6000,
   /**
-   * 바닥에서 돌아다닐 때: 가로 범위(방 너비 비율)와 크기 범위 (작을수록 멀리, 벽 쪽).
+   * 바닥에서 돌아다닐 때: 가로 범위(방 안 좌표)와 크기 범위 (작을수록 멀리, 벽 쪽).
    * minDepth 0.4: 가장 멀리 갔을 때 고양이 키가 창문 네 칸 중 한 칸 높이(방 높이의 약 15%)쯤
    */
   floor: { minX: 0.2, maxX: 0.8, minDepth: 0.4, maxDepth: 1.3 },
@@ -57,7 +59,10 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 
 export const restMs = () => between(CAT_WANDER.restMinMs, CAT_WANDER.restMaxMs);
 
-const isCenter = (p: Point) => Math.abs(p.x - CAT_SPOT.x) < 0.01 && Math.abs(p.y - CAT_SPOT.y) < 0.01;
+/** 지금 있는 방 번호 (좌표는 긴 방 좌표) */
+const roomOf = (p: Point) => Math.min(ROOM_COUNT - 1, Math.max(0, Math.floor(p.x)));
+const isCenter = (p: Point) =>
+  Math.abs(p.x - (roomOf(p) + CAT_SPOT.x)) < 0.01 && Math.abs(p.y - CAT_SPOT.y) < 0.01;
 const isClose = (p: Point) => depthAt(p.y) > CAT_WANDER.floor.maxDepth + 0.1;
 
 function pickGait(): Gait {
@@ -68,19 +73,31 @@ function pickGait(): Gait {
   return 'walk';
 }
 
-/** 다음 목적지와 걸음걸이: 가끔 가운데로 돌아와 앉거나 화면 앞으로 다가오고, 아니면 바닥 아무 데나 */
+/**
+ * 다음 목적지와 걸음걸이 (긴 방 좌표): 가끔 그 방 가운데로 돌아와 앉거나 화면 앞으로 다가오고,
+ * 가끔 옆방으로 건너가고, 아니면 그 방 바닥 아무 데나
+ */
 export function pickNext(from: Point): { to: Point; gait: Gait } {
+  let room = roomOf(from);
   if (!isClose(from) && Math.random() < CAT_WANDER.closeUpChance) {
     const c = CAT_WANDER.closeUp;
-    return { to: { x: between(c.minX, c.maxX), y: feetYAt(between(c.minDepth, c.maxDepth)) }, gait: 'walk' };
+    return {
+      to: { x: room + between(c.minX, c.maxX), y: feetYAt(between(c.minDepth, c.maxDepth)) },
+      gait: 'walk',
+    };
   }
   if (!isCenter(from) && Math.random() < CAT_WANDER.centerChance) {
-    return { to: { x: CAT_SPOT.x, y: CAT_SPOT.y }, gait: 'walk' };
+    return { to: { x: room + CAT_SPOT.x, y: CAT_SPOT.y }, gait: 'walk' };
+  }
+  if (!isClose(from) && Math.random() < CAT_WANDER.otherRoomChance) {
+    const left = room > 0;
+    const right = room < ROOM_COUNT - 1;
+    room += left && right ? (Math.random() < 0.5 ? -1 : 1) : left ? -1 : right ? 1 : 0;
   }
   const f = CAT_WANDER.floor;
   let to: Point = from;
   for (let i = 0; i < 10; i++) {
-    to = { x: between(f.minX, f.maxX), y: feetYAt(between(f.minDepth, f.maxDepth)) };
+    to = { x: room + between(f.minX, f.maxX), y: feetYAt(between(f.minDepth, f.maxDepth)) };
     if (Math.hypot(to.x - from.x, to.y - from.y) >= CAT_WANDER.minDistance) break;
   }
   // 아주 가까이 있다가 물러날 때는 깡충 뛰지 않는다

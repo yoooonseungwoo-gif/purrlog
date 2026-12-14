@@ -1,0 +1,169 @@
+/**
+ * 긴 방을 보는 카메라: 좌우(확대하면 위아래도) 드래그, 손을 놓으면 미끄러지듯 멈춤, 두 손가락 확대.
+ * 카메라 값은 모두 UI 스레드의 shared value라서 움직임이 끊기지 않는다.
+ *
+ * 좌표: cx, cy는 화면 가운데가 보고 있는 긴 방 위치(px, 확대 1배 기준), z는 확대 배율.
+ * W·H는 방 한 칸 크기, VW·VH는 화면에 보이는 창(뷰포트) 크기. 창이 방보다 좁으면 옆이 잘려 보인다.
+ */
+import { usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
+import {
+  cancelAnimation,
+  Easing,
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withDecay,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { HOME_ROOM, ROOM_COUNT } from './room-layout';
+
+// ───────────────────────────────────────────────
+// 카메라·패럴랙스 수치
+// ───────────────────────────────────────────────
+export const ROOM_CAMERA = {
+  minZoom: 1,
+  maxZoom: 2.5,
+  /** 손을 놓은 뒤 미끄러짐이 줄어드는 정도 (1에 가까울수록 오래 미끄러진다) */
+  deceleration: 0.996,
+  /** 이만큼(px) 움직여야 드래그로 본다 (고양이 쓰다듬기·탭과 헷갈리지 않게) */
+  dragStartPx: 10,
+  /** 방 이름·고양이 찾기 버튼으로 옮겨 갈 때 시간(ms) */
+  glideMs: 650,
+  /**
+   * 층마다 움직이는 빠르기 (바닥 = 1). 작을수록 멀리 있는 것처럼 천천히 움직인다.
+   * sky: 창문 너머 하늘, wall: 벽과 벽 가구, front: 화면 앞쪽 소품
+   */
+  parallax: { sky: 0.35, wall: 0.88, front: 1.3 },
+} as const;
+// ───────────────────────────────────────────────
+
+export type RoomCamera = {
+  cx: SharedValue<number>;
+  cy: SharedValue<number>;
+  z: SharedValue<number>;
+  /** 처음 보는 자리 (거실 가운데). 패럴랙스는 여기서 모든 층이 맞춰져 있다 */
+  refX: number;
+  W: number;
+  H: number;
+  /** 보이는 창 크기 */
+  VW: number;
+  VH: number;
+};
+
+const clampTo = (v: number, min: number, max: number) => {
+  'worklet';
+  return Math.min(max, Math.max(min, v));
+};
+
+/** 확대 z에서 카메라 가운데가 갈 수 있는 범위 (방 밖이 보이지 않게) */
+function bounds(W: number, H: number, VW: number, VH: number, z: number) {
+  'worklet';
+  const halfW = VW / (2 * z);
+  const halfH = VH / (2 * z);
+  return {
+    minX: halfW,
+    maxX: Math.max(halfW, ROOM_COUNT * W - halfW),
+    minY: halfH,
+    maxY: Math.max(halfH, H - halfH),
+  };
+}
+
+/** W·H: 방 한 칸 크기, VW·VH: 보이는 창 크기 (창이 방보다 크면 안 된다) */
+export function useRoomCamera(W: number, H: number, VW: number, VH: number) {
+  const refX = (HOME_ROOM + 0.5) * W;
+  const cx = useSharedValue(refX);
+  // 창이 방보다 낮으면(넓은 화면) 바닥 쪽을 보여 준다
+  const cy = useSharedValue(Math.max(VH / 2, H - VH / 2));
+  const z = useSharedValue(1);
+
+  const pan = usePanGesture({
+    minDistance: ROOM_CAMERA.dragStartPx,
+    averageTouches: true,
+    onBegin: () => {
+      'worklet';
+      cancelAnimation(cx);
+      cancelAnimation(cy);
+    },
+    onUpdate: (e) => {
+      'worklet';
+      const k = z.get();
+      const b = bounds(W, H, VW, VH, k);
+      cx.set(clampTo(cx.get() - e.changeX / k, b.minX, b.maxX));
+      cy.set(clampTo(cy.get() - e.changeY / k, b.minY, b.maxY));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      const k = z.get();
+      const b = bounds(W, H, VW, VH, k);
+      const deceleration = ROOM_CAMERA.deceleration;
+      cx.set(withDecay({ velocity: -e.velocityX / k, deceleration, clamp: [b.minX, b.maxX] }));
+      if (b.maxY > b.minY) {
+        cy.set(withDecay({ velocity: -e.velocityY / k, deceleration, clamp: [b.minY, b.maxY] }));
+      }
+    },
+  });
+
+  const pinch = usePinchGesture({
+    onBegin: () => {
+      'worklet';
+      cancelAnimation(cx);
+      cancelAnimation(cy);
+    },
+    onUpdate: (e) => {
+      'worklet';
+      // 두 손가락 가운데(focal)에 있던 지점이 그 자리에 머물도록 확대한다
+      const z0 = z.get();
+      const z1 = clampTo(z0 * e.scaleChange, ROOM_CAMERA.minZoom, ROOM_CAMERA.maxZoom);
+      const fx = e.focalX - VW / 2;
+      const fy = e.focalY - VH / 2;
+      const wx = cx.get() + fx / z0;
+      const wy = cy.get() + fy / z0;
+      const b = bounds(W, H, VW, VH, z1);
+      z.set(z1);
+      cx.set(clampTo(wx - fx / z1, b.minX, b.maxX));
+      cy.set(clampTo(wy - fy / z1, b.minY, b.maxY));
+    },
+  });
+
+  const gesture = useSimultaneousGestures(pan, pinch);
+
+  /** 긴 방 x(px)가 화면 가운데에 오게 부드럽게 옮긴다 */
+  const glideTo = (x: number) => {
+    const b = bounds(W, H, VW, VH, z.get());
+    cancelAnimation(cx);
+    cx.set(
+      withTiming(clampTo(x, b.minX, b.maxX), {
+        duration: ROOM_CAMERA.glideMs,
+        easing: Easing.inOut(Easing.cubic),
+      }),
+    );
+  };
+
+  const camera: RoomCamera = { cx, cy, z, refX, W, H, VW, VH };
+  return { camera, gesture, glideTo };
+}
+
+/** 층 하나(빠르기 factor)를 카메라에 맞춰 옮기는 스타일. 층 View는 왼쪽 위를 기준으로 커진다 */
+export function useLayerStyle(cam: RoomCamera, factor: number) {
+  const { cx, cy, z, refX, VW, VH } = cam;
+  return useAnimatedStyle(() => {
+    const k = z.get();
+    const x = refX + (cx.get() - refX) * factor;
+    return {
+      transform: [{ translateX: VW / 2 - x * k }, { translateY: VH / 2 - cy.get() * k }, { scale: k }],
+    };
+  });
+}
+
+/**
+ * 층 A 안에 그린 것을 층 B의 빠르기로 보이게 하는 추가 이동(px).
+ * 예) 벽 층 안의 창문 너머 하늘을 하늘 빠르기로 움직일 때
+ */
+export function useInnerParallaxStyle(cam: RoomCamera, outerFactor: number, innerFactor: number) {
+  const { cx, refX } = cam;
+  return useAnimatedStyle(() => {
+    const d = (cx.get() - refX) * (outerFactor - innerFactor);
+    return { transform: [{ translateX: d }] };
+  });
+}

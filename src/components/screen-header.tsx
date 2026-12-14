@@ -30,7 +30,8 @@ export function ScreenHeader({ title, dark = false }: Props) {
 
 const BUTTON = 40;
 
-function MyCatButton({ dark }: { dark: boolean }) {
+/** 내 고양이 얼굴 버튼 (누르면 My Cat). 머리가 없는 화면에서도 쓴다 */
+export function MyCatButton({ dark = false }: { dark?: boolean }) {
   const cat = useGameStore((s) => s.cat);
   return (
     <Pressable

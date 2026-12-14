@@ -1,9 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ScreenHeader } from '@/components/screen-header';
+import { MyCatButton } from '@/components/screen-header';
+import { TreatsBadge } from '@/components/treats-badge';
 import { ECONOMY } from '@/config/economy';
 import { currentFullness, type FoodKind, isFull, isHungry } from '@/features/food/fullness';
 import { FullnessGauge } from '@/features/food/fullness-gauge';
@@ -21,7 +22,7 @@ import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
 import { useGameStore } from '@/store/game-store';
 
 import { FurniturePicker } from './furniture-picker';
-import { ROOM_ASPECT, SLOT_DRAW_ORDER, type SlotId } from './room-layout';
+import { SLOT_DRAW_ORDER, type SlotId } from './room-layout';
 import { RoomView } from './room-view';
 import { useCatPerch } from './use-cat-perch';
 
@@ -43,6 +44,7 @@ const FOODS: { kind: FoodKind; label: string }[] = [
 const tap = haptic.select;
 
 export function RoomScreen() {
+  const insets = useSafeAreaInsets();
   const cat = useGameStore((s) => s.cat);
   const owned = useGameStore((s) => s.ownedFurniture);
   const placed = useGameStore((s) => s.placedFurniture);
@@ -137,20 +139,20 @@ export function RoomScreen() {
     onMeow: () => onBehavior('meow'),
   });
 
-  const roomWidth = area ? Math.min(area.w - 24, area.h / ROOM_ASPECT) : 0;
+  // 위에 겹쳐 띄운 이름·포만감 줄의 높이 (방 이름 버튼·말풍선·알림이 그 아래에 온다)
+  const [hudHeight, setHudHeight] = useState(0);
+  const [devOpen, setDevOpen] = useState(false);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScreenHeader title="Room" />
-
-      <Text style={styles.hint}>
-        {pending ? `Pick a spot for ${pending.name}` : showDecorate ? 'Tap + to add, tap furniture to remove' : ' '}
-      </Text>
-
-      <View style={styles.area} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-        {roomWidth > 0 && (
+    <View style={styles.screen}>
+      <View
+        style={styles.area}
+        onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+        {area && hudHeight > 0 && (
           <RoomView
-            width={roomWidth}
+            viewWidth={area.w}
+            viewHeight={area.h}
+            insetTop={hudHeight}
             placed={placed}
             cat={cat}
             mood={shownMood}
@@ -179,73 +181,96 @@ export function RoomScreen() {
             }}
           />
         )}
-        <FactToast toast={toast} onDismiss={dismiss} />
-      </View>
 
-      <View style={styles.card}>
-        <View style={styles.cardTop}>
-          <View style={styles.nameRow}>
-            <Text style={styles.name} numberOfLines={1}>
-              {cat.name}
-            </Text>
-            <Text style={styles.affection} accessibilityLabel={`Affection ${cat.affection}`}>
-              ♥ {cat.affection}
-            </Text>
-          </View>
-          <Pressable
-            onPress={toggleDecorate}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.decorate, showDecorate && styles.decorateOn, pressed && styles.pressed]}>
-            <Text style={[styles.decorateText, showDecorate && styles.decorateTextOn]}>
-              {showDecorate ? 'Done' : 'Decorate'}
-            </Text>
-          </Pressable>
-        </View>
-
-        <FullnessGauge value={fullness} wide />
-
-        <View style={styles.foodRow}>
-          {FOODS.map(({ kind, label }) => {
-            const price = ECONOMY.foodPrice[kind];
-            const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
-            const disabled = feeding !== null || treats < price || full;
-            return (
-              <Pressable
-                key={kind}
-                onPress={() => feed(kind)}
-                disabled={disabled}
-                accessibilityRole="button"
-                accessibilityState={{ disabled }}
-                accessibilityLabel={`${label}, ${price} Treats`}
-                style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
-                <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>
-                  {full ? 'Full' : label}
+        {/* 위: 내 고양이 · 이름·애정도·포만감 · Treats (방 위에 겹쳐 띄운다) */}
+        <View
+          style={[styles.hud, { paddingTop: insets.top + 8 }]}
+          pointerEvents="box-none"
+          onLayout={(e) => setHudHeight(e.nativeEvent.layout.height)}>
+          <View style={styles.hudRow} pointerEvents="box-none">
+            <MyCatButton />
+            <View style={styles.statusPill}>
+              <View style={styles.nameRow}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {cat.name}
                 </Text>
-                <View style={styles.coin} />
-                <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {__DEV__ && (
-        <View style={styles.devRow}>
-          {MOODS.map((m) => (
-            <Pressable
-              key={m.id}
-              onPress={() => setMood(m.id)}
-              style={[styles.devButton, mood === m.id && styles.devButtonOn]}>
-              <Text style={[styles.devText, mood === m.id && styles.devTextOn]}>{m.label}</Text>
-            </Pressable>
-          ))}
-          {towerSlots.length > 0 && (
-            <Pressable onPress={togglePerch} style={[styles.devButton, perch && styles.devButtonOn]}>
-              <Text style={[styles.devText, perch && styles.devTextOn]}>타워</Text>
-            </Pressable>
+                <Text style={styles.affection} accessibilityLabel={`Affection ${cat.affection}`}>
+                  ♥ {cat.affection}
+                </Text>
+              </View>
+              <FullnessGauge value={fullness} wide />
+            </View>
+            <TreatsBadge />
+          </View>
+          {showDecorate && (
+            <Text style={styles.hint}>
+              {pending ? `Pick a spot for ${pending.name}` : 'Tap + to add, tap furniture to remove'}
+            </Text>
           )}
         </View>
-      )}
+
+        <View style={[styles.toastSpot, { top: hudHeight + 36 }]} pointerEvents="box-none">
+          <FactToast toast={toast} onDismiss={dismiss} />
+        </View>
+
+        {__DEV__ && devOpen && (
+          <View style={styles.devRow}>
+            {MOODS.map((m) => (
+              <Pressable
+                key={m.id}
+                onPress={() => setMood(m.id)}
+                style={[styles.devButton, mood === m.id && styles.devButtonOn]}>
+                <Text style={[styles.devText, mood === m.id && styles.devTextOn]}>{m.label}</Text>
+              </Pressable>
+            ))}
+            {towerSlots.length > 0 && (
+              <Pressable onPress={togglePerch} style={[styles.devButton, perch && styles.devButtonOn]}>
+                <Text style={[styles.devText, perch && styles.devTextOn]}>타워</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* 아래: 자주 쓰는 버튼 한 줄 */}
+      <View style={styles.bar}>
+        {FOODS.map(({ kind, label }) => {
+          const price = ECONOMY.foodPrice[kind];
+          const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
+          const disabled = feeding !== null || treats < price || full;
+          return (
+            <Pressable
+              key={kind}
+              onPress={() => feed(kind)}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityState={{ disabled }}
+              accessibilityLabel={`${label}, ${price} Treats`}
+              style={({ pressed }) => [styles.foodButton, disabled && styles.foodDisabled, pressed && styles.pressed]}>
+              <Text style={[styles.foodText, disabled && styles.foodTextDisabled]}>{full ? 'Full' : label}</Text>
+              <View style={styles.coin} />
+              <Text style={[styles.foodPrice, disabled && styles.foodTextDisabled]}>{price}</Text>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          onPress={toggleDecorate}
+          accessibilityRole="button"
+          accessibilityState={{ selected: showDecorate }}
+          style={({ pressed }) => [styles.decorate, showDecorate && styles.decorateOn, pressed && styles.pressed]}>
+          <Text style={[styles.decorateText, showDecorate && styles.decorateTextOn]}>
+            {showDecorate ? 'Done' : 'Decorate'}
+          </Text>
+        </Pressable>
+        {__DEV__ && (
+          <Pressable
+            onPress={() => setDevOpen((o) => !o)}
+            accessibilityLabel="Developer options"
+            style={[styles.devToggle, devOpen && styles.devButtonOn]}>
+            <Text style={[styles.devText, devOpen && styles.devTextOn]}>⋯</Text>
+          </Pressable>
+        )}
+      </View>
 
       <NoteSheet fact={noteFact} onClose={() => setNoteFact(null)} />
 
@@ -259,36 +284,58 @@ export function RoomScreen() {
           setPickerSlot(null);
         }}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  hint: { textAlign: 'center', fontSize: 13, color: '#B4612A', fontWeight: '600', marginTop: 6 },
-  area: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  /** 방과 같은 좌우 여백(12)으로 맞춘 아래 카드 */
-  card: {
-    marginHorizontal: 12,
-    marginTop: 10,
-    marginBottom: 10,
-    padding: 14,
-    gap: 12,
+  screen: { flex: 1 },
+  area: { flex: 1 },
+  hud: { position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 12, gap: 6 },
+  hudRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusPill: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    gap: 2,
     borderRadius: 16,
-    backgroundColor: '#fff',
-    borderWidth: 1,
-    borderColor: '#EFE6DB',
+    backgroundColor: 'rgba(255,255,255,0.88)',
   },
-  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  nameRow: { flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: 10 },
-  name: { flexShrink: 1, fontSize: 20, fontWeight: '700', color: '#3B2A22' },
+  hint: {
+    alignSelf: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    overflow: 'hidden',
+    fontSize: 13,
+    color: '#B4612A',
+    fontWeight: '700',
+    backgroundColor: 'rgba(255,255,255,0.9)',
+  },
+  toastSpot: { position: 'absolute', left: 0, right: 0 },
+  bar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#EFE6DB',
+  },
+  nameRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  name: { flexShrink: 1, fontSize: 16, fontWeight: '800', color: '#3B2A22' },
   affection: { fontSize: 14, fontWeight: '700', color: '#D9576B' },
-  decorate: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#F2EEE9' },
+  decorate: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    justifyContent: 'center',
+    backgroundColor: '#F2EEE9',
+  },
   decorateOn: { backgroundColor: '#E8964A' },
   decorateText: { fontSize: 14, fontWeight: '700', color: '#5A4636' },
   decorateTextOn: { color: '#fff' },
   pressed: { opacity: 0.7 },
-  foodRow: { flexDirection: 'row', gap: 10 },
   foodButton: {
     flex: 1,
     flexDirection: 'row',
@@ -313,7 +360,22 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#B4612A',
   },
-  devRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, paddingBottom: 10 },
+  devRow: {
+    position: 'absolute',
+    bottom: 8,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  devToggle: {
+    width: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#eee',
+  },
   devButton: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#eee' },
   devButtonOn: { backgroundColor: '#333' },
   devText: { fontSize: 12, color: '#333' },
