@@ -40,7 +40,7 @@ export const ROOM_SLOTS: Record<SlotId, RoomSlot> = {
 export const SLOT_DRAW_ORDER: readonly SlotId[] = ['wall', 'window', 'rug', 'floor_left', 'floor_right'];
 
 /** 고양이 자리: 평소 위치(발 위치)와 크기 (방 너비 대비) */
-export const CAT_SPOT = { x: 0.5, y: 0.9, size: 0.42 };
+export const CAT_SPOT = { x: 0.5, y: 0.9, size: 0.52 };
 /** 캣타워 위에 앉을 때 크기 (방 너비 대비) */
 export const CAT_PERCH_SIZE = 0.3;
 
@@ -66,5 +66,8 @@ export function perchPoint(slot: RoomSlot, item: Furniture): { x: number; y: num
 
 /** 밥그릇 자리: 아래쪽 가운데 기준점과 너비 (방 너비 대비) */
 export const BOWL_SPOT = { x: 0.22, y: 0.96, w: 0.16 };
-/** 밥 먹을 때 고양이 발 위치 */
-export const EAT_SPOT = { x: 0.36, y: 0.93 };
+/** 밥 먹을 때 고양이 발 위치: 밥그릇 바로 뒤 (그릇이 고양이 앞에 그려진다) */
+export const EAT_SPOT = { x: 0.23, y: 0.875 };
+
+/** 오늘의 쪽지가 놓이는 자리 (가운데, 방 너비 대비 크기) */
+export const NOTE_SPOT = { x: 0.8, y: 0.94, w: 0.11 };

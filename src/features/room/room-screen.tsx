@@ -10,7 +10,12 @@ import { FullnessGauge } from '@/features/food/fullness-gauge';
 import { useFeeding } from '@/features/food/use-feeding';
 import { useNow } from '@/features/food/use-now';
 import { haptic, useSound } from '@/features/feedback/feedback';
+import { dailyFact } from '@/features/facts/fact-config';
+import { FactToast } from '@/features/facts/fact-toast';
+import { NoteSheet } from '@/features/facts/note-sheet';
+import { useFactToast } from '@/features/facts/use-fact-toast';
 import { useCatTalk } from '@/features/talk/use-cat-talk';
+import { todayKey } from '@/utils/date';
 import type { Mood } from '@/features/cat/cat-layers';
 import { furnitureById, type FurnitureId } from '@/features/furniture/catalog';
 import { useGameStore } from '@/store/game-store';
@@ -47,14 +52,22 @@ export function RoomScreen() {
   const fullnessAt = useGameStore((s) => s.fullnessAt);
   const feedCat = useGameStore((s) => s.feedCat);
   const now = useNow(FULLNESS_REFRESH_MS);
+  const noteDate = useGameStore((s) => s.noteDate);
+  const openNote = useGameStore((s) => s.openNote);
+  const [noteFact, setNoteFact] = useState<string | null>(null);
+  const noteWaiting = noteDate !== todayKey(new Date(now)) && noteFact === null;
+  const { toast, onBehavior, dismiss } = useFactToast();
   // 밥을 주면 fullnessAt이 바뀌므로 그때 바로 다시 계산된다
   const fullness = currentFullness(cat.fullness, fullnessAt, Math.max(now, fullnessAt));
   const { feeding, start: startFeeding } = useFeeding();
   const playEat = useSound('eat');
   const eatingNow = feeding?.phase === 'eat';
   useEffect(() => {
-    if (eatingNow) playEat();
-  }, [eatingNow, playEat]);
+    if (eatingNow) {
+      playEat();
+      onBehavior('eat');
+    }
+  }, [eatingNow, playEat, onBehavior]);
 
   const [mood, setMood] = useState<Mood>('neutral');
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
@@ -70,6 +83,9 @@ export function RoomScreen() {
 
   const towerSlots = SLOT_DRAW_ORDER.filter((id) => !!furnitureById(placed[id] ?? '')?.perch);
   const { perch, togglePerch } = useCatPerch(towerSlots);
+  useEffect(() => {
+    if (perch) onBehavior('perch');
+  }, [perch, onBehavior]);
 
   const showDecorate = decorating || pending !== null;
 
@@ -118,6 +134,7 @@ export function RoomScreen() {
   const { bubble, tap: tapCat } = useCatTalk({
     hungry: isHungry(fullness),
     idleEnabled: !showDecorate && feeding === null,
+    onMeow: () => onBehavior('meow'),
   });
 
   const roomWidth = area ? Math.min(area.w - 24, area.h / ROOM_ASPECT) : 0;
@@ -141,6 +158,16 @@ export function RoomScreen() {
             feeding={feeding}
             bubble={bubble}
             onCatTap={tapCat}
+            onCatBehavior={onBehavior}
+            onNoteOpen={
+              noteWaiting
+                ? () => {
+                    haptic.light();
+                    setNoteFact(dailyFact());
+                    openNote();
+                  }
+                : null
+            }
             decorating={showDecorate}
             pending={pending}
             selectedSlot={selectedSlot}
@@ -152,6 +179,7 @@ export function RoomScreen() {
             }}
           />
         )}
+        <FactToast toast={toast} onDismiss={dismiss} />
       </View>
 
       <View style={styles.card}>
@@ -218,6 +246,8 @@ export function RoomScreen() {
           )}
         </View>
       )}
+
+      <NoteSheet fact={noteFact} onClose={() => setNoteFact(null)} />
 
       <FurniturePicker
         slot={pickerSlot}

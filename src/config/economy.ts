@@ -22,6 +22,26 @@ export const ECONOMY = {
     step: 5,
   },
 
+  /**
+   * 포모도로: 집중과 휴식을 번갈아 rounds번. 마지막 회차가 끝나면 긴 휴식.
+   * 회차마다 공부 보상(studyReward)을 바로 주고, 모든 회차를 끝내면 setBonusTreats를 더 준다.
+   * (하루 상한은 공부와 같이 쓴다)
+   */
+  pomodoro: {
+    presets: {
+      classic: { focusMinutes: 25, breakMinutes: 5, longBreakMinutes: 15, rounds: 4 },
+      deep: { focusMinutes: 50, breakMinutes: 10, longBreakMinutes: 20, rounds: 2 },
+    },
+    /** Custom에서 고를 수 있는 범위 */
+    custom: {
+      focusMinutes: { min: 10, max: 60, step: 5 },
+      breakMinutes: { min: 3, max: 20, step: 1 },
+      rounds: { min: 2, max: 6, step: 1 },
+      longBreakMinutes: 15,
+    },
+    setBonusTreats: 10,
+  },
+
   /** 집중 중 앱을 벗어나도 실패가 아닌 시간 (초, 실제 시간) */
   focusBackgroundGraceSeconds: 30,
 

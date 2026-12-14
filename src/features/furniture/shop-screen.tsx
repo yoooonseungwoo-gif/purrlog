@@ -3,29 +3,42 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '@/components/screen-header';
+import { pickFrom } from '@/features/facts/fact-config';
+import { FactToast } from '@/features/facts/fact-toast';
+import { useFactToast } from '@/features/facts/use-fact-toast';
 import { haptic, useSound } from '@/features/feedback/feedback';
+import { en } from '@/i18n/en';
 import { useGameStore } from '@/store/game-store';
 
-import { FURNITURE, type Furniture, furniturePrice, SLOT_LABEL } from './catalog';
+import { FURNITURE, type Furniture, type FurnitureId, furniturePrice, SLOT_LABEL } from './catalog';
 import { FurniturePreview } from './furniture-preview';
 
+/** 그 가구와 이어지는 고양이 사실 (없으면 null) */
+const furnitureFacts: Partial<Record<FurnitureId, readonly string[]>> = en.behaviorFacts.furniture;
+
 export function ShopScreen() {
+  const { toast, showFact, dismiss } = useFactToast();
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScreenHeader title="Shop" />
-      <FlatList
-        data={FURNITURE}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.columns}
-        contentContainerStyle={styles.list}
-        renderItem={({ item }) => <ShopCard item={item} />}
-      />
+      <View style={styles.body}>
+        <FlatList
+          data={FURNITURE}
+          keyExtractor={(item) => item.id}
+          numColumns={2}
+          columnWrapperStyle={styles.columns}
+          contentContainerStyle={styles.list}
+          renderItem={({ item }) => (
+            <ShopCard item={item} onBought={() => showFact(pickFrom(furnitureFacts[item.id] ?? []))} />
+          )}
+        />
+        <FactToast toast={toast} onDismiss={dismiss} />
+      </View>
     </SafeAreaView>
   );
 }
 
-function ShopCard({ item }: { item: Furniture }) {
+function ShopCard({ item, onBought }: { item: Furniture; onBought: () => void }) {
   const owned = useGameStore((s) => s.ownedFurniture.includes(item.id));
   const treats = useGameStore((s) => s.treats);
   const buyFurniture = useGameStore((s) => s.buyFurniture);
@@ -38,6 +51,7 @@ function ShopCard({ item }: { item: Furniture }) {
     if (buyFurniture(item.id)) {
       haptic.success();
       playBuy();
+      onBought();
     }
   };
 
@@ -91,6 +105,7 @@ function ShopCard({ item }: { item: Furniture }) {
 }
 
 const styles = StyleSheet.create({
+  body: { flex: 1 },
   safe: { flex: 1 },
   list: { paddingHorizontal: 16, paddingBottom: 24, gap: 12 },
   columns: { gap: 12 },

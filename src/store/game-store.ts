@@ -15,6 +15,7 @@ import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness
 import { type FocusSession, focusedMinutes } from '@/features/focus/focus-timer';
 import { type FurnitureId, furniturePrice } from '@/features/furniture/catalog';
 import type { SlotId } from '@/features/room/room-layout';
+import { en } from '@/i18n/en';
 import { todayKey } from '@/utils/date';
 
 export type Cat = {
@@ -32,6 +33,47 @@ export type StudySession = {
   minutes: number;
   /** 중간에 그만둔 세션이면 false (그만둔 순간까지의 시간만 남는다). 없으면 끝까지 한 세션 */
   completed?: boolean;
+  /** 포모도로 회차로 한 공부면 true */
+  pomodoro?: boolean;
+};
+
+export type PomodoroPlan = {
+  focusMinutes: number;
+  breakMinutes: number;
+  /** 마지막 회차 뒤 긴 휴식 */
+  longBreakMinutes: number;
+  rounds: number;
+};
+
+export type PomodoroRun = {
+  plan: PomodoroPlan;
+  /** 시간 배율 (개발용 빠르게) */
+  speed: number;
+  /** 지금(또는 다음) 회차, 1부터 */
+  round: number;
+  /** 끝난 회차들의 결과 */
+  results: ('done' | 'failed')[];
+  /**
+   * focus: 집중 중 (focusSession이 돌아간다)
+   * break: 쉬는 중 (끝나도 다음 회차는 버튼을 눌러야 시작)
+   * next: 회차를 놓친 뒤 다음 회차를 기다림
+   * finished: 세트 결과
+   */
+  phase: 'focus' | 'break' | 'next' | 'finished';
+  breakStartedAt: number;
+  breakMinutes: number;
+  /** 회차 보상 합 (보너스 제외) */
+  treats: number;
+  /** 세트 완료 보너스로 받은 Treats */
+  bonus: number;
+  /** 하루 상한 때문에 덜 받은 적이 있는지 */
+  capped: boolean;
+  /** 세트에서 집중한 분 (놓친 회차의 일부 포함) */
+  focusedMinutes: number;
+  /** 방금 끝난 회차 (쉬는 화면·다음 회차 화면 문구) */
+  last: { kind: 'done'; treats: number } | { kind: 'failed'; loggedMinutes: number } | null;
+  /** 결과 화면의 고양이 사실 번호. 끝까지 한 회차가 없으면 -1 */
+  factIndex: number;
 };
 
 type GameData = {
@@ -47,12 +89,16 @@ type GameData = {
   ownedFurniture: FurnitureId[];
   /** 슬롯 id → 놓인 가구 id */
   placedFurniture: Partial<Record<SlotId, FurnitureId>>;
-  /** 끝까지 마친 공부 기록 (Study log에 쓴다) */
+  /** 끝까지 마친 공부 기록 (Activity log에 쓴다) */
   studySessions: StudySession[];
+  /** 명상 기록 (모양은 공부 기록과 같다) */
+  restSessions: StudySession[];
   /** 처음 켰을 때 안내 3장을 봤는지 (Skip 포함) */
   onboardingSeen: boolean;
   /** 설정: 소리와 진동 */
   soundOn: boolean;
+  /** 최근에 보여 준 고양이 사실 번호 (같은 사실이 금방 다시 나오지 않게) */
+  recentFacts: number[];
   /** 마지막으로 앱을 본 시각(ms). 0이면 아직 없음. 오랜만 인사에 쓴다 */
   lastVisitAt: number;
   /** cat.fullness가 기록된 시각(ms). 지금 포만감은 여기서부터 줄어든 값 */
@@ -63,10 +109,14 @@ type GameData = {
   affectionDate: string;
   /** 마지막으로 쓰다듬은 날짜 (하루 첫 쓰다듬기 보상용). 없으면 '' */
   lastPetDate: string;
+  /** 오늘의 쪽지를 연 날짜 (YYYY-MM-DD). 오늘이면 쪽지를 숨긴다 */
+  noteDate: string;
   /** 진행 중인 집중 타이머. 없으면 null (앱을 껐다 켜도 이어진다) */
   focusSession: FocusSession | null;
   /** 끝난 집중 타이머의 결과. 확인 버튼을 누를 때까지 보여준다 */
   focusResult: FocusResult | null;
+  /** 진행 중인 포모도로 세트. 없으면 null (앱을 껐다 켜도 이어진다) */
+  pomodoro: PomodoroRun | null;
 };
 
 export type FocusResult =
@@ -76,11 +126,13 @@ export type FocusResult =
       treats: number;
       /** 하루 상한 때문에 원래 보상보다 적게(또는 0) 받았는지 */
       capped: boolean;
+      /** 함께 보여 줄 고양이 사실 번호 (en.catFacts) */
+      factIndex: number;
     }
   | {
       kind: 'failed';
       reason: 'away' | 'gaveUp';
-      /** 그만두기 전까지 집중해서 Study log에 남은 분 */
+      /** 그만두기 전까지 집중해서 Activity log에 남은 분 */
       loggedMinutes: number;
     };
 
@@ -96,9 +148,11 @@ type GameActions = {
   /** Treats가 부족하면 false를 돌려주고 아무것도 바꾸지 않는다 */
   spendTreats: (amount: number) => boolean;
   /** 공부 기록을 남기고, 하루 상한 안에서 보상을 준다. 실제로 받은 Treats를 돌려준다 */
-  completeStudy: (minutes: number) => number;
+  completeStudy: (minutes: number, opts?: { pomodoro?: boolean }) => number;
   /** 함께 쉬기(명상)를 끝까지 했을 때 보상. 공부와 같은 하루 상한. 받은 Treats를 돌려준다 */
   completeRest: (minutes: number) => number;
+  /** 명상을 중간에 그만뒀을 때 그때까지 한 시간만 기록 (보상 없음) */
+  logRest: (minutes: number) => void;
   /** 이름·털색·무늬를 저장하고 고양이 만들기를 마친다 (포만감·애정도는 그대로) */
   /** 쓰다듬기 한 번. 애정도(하루 상한)와 하루 첫 쓰다듬기 보상을 처리한다 */
   petCat: () => PetResult;
@@ -106,6 +160,10 @@ type GameActions = {
   setSoundOn: (on: boolean) => void;
   /** 지금 앱을 보고 있다고 기록 */
   touchVisit: () => void;
+  /** 고양이 사실 하나를 골라 번호를 돌려준다 (최근 것은 피한다) */
+  drawFact: () => number;
+  /** 오늘의 쪽지를 열었다 */
+  openNote: () => void;
   /** 밥 주기. Treats가 모자라거나 (Meal인데) 배부르면 false */
   feedCat: (kind: FoodKind) => boolean;
   /** 가구 사기. 이미 있거나 Treats가 모자라면 false (아무것도 바뀌지 않음) */
@@ -119,6 +177,14 @@ type GameActions = {
   /** 집중 타이머를 끝낸다. 완료면 공부 보상을 준다 */
   endFocus: (outcome: 'done' | 'away' | 'gaveUp') => void;
   clearFocusResult: () => void;
+  /** 포모도로 세트 시작 (1회차 집중이 바로 시작된다) */
+  startPomodoro: (plan: PomodoroPlan, speed: number) => void;
+  /** 다음 회차 집중 시작. 마지막 회차가 끝났으면 결과로 간다 */
+  nextPomodoroRound: () => void;
+  /** 세트를 여기서 끝내고 결과를 본다 */
+  finishPomodoro: () => void;
+  /** 결과를 확인하고 닫는다 */
+  clearPomodoro: () => void;
   saveCatLook: (look: Pick<Cat, 'name' | 'furColor' | 'pattern'>) => void;
   resetData: () => void;
 };
@@ -142,20 +208,89 @@ const createInitialData = (): GameData => ({
   ownedFurniture: [],
   placedFurniture: {},
   studySessions: [],
+  restSessions: [],
   onboardingSeen: false,
   soundOn: true,
   lastVisitAt: 0,
+  recentFacts: [],
   fullnessAt: Date.now(),
   affectionToday: 0,
   affectionDate: todayKey(),
   lastPetDate: '',
+  noteDate: '',
   focusSession: null,
   focusResult: null,
+  pomodoro: null,
 });
 
 export const useGameStore = create<GameState>()(
   persist(
-    (set, get) => ({
+    (set, get) => {
+      /** 하루 상한 안에서 Treats를 준다 (공부·명상과 같은 상한). 실제로 준 양을 돌려준다 */
+      const earnWithinCap = (amount: number) => {
+        const today = todayKey();
+        const s = get();
+        const earnedSoFar = s.earnedDate === today ? s.earnedToday : 0;
+        const reward = clamp(amount, 0, Math.max(0, ECONOMY.studyDailyCap - earnedSoFar));
+        set({ treats: s.treats + reward, earnedToday: earnedSoFar + reward, earnedDate: today });
+        return reward;
+      };
+
+      /** 포모도로 집중 회차가 끝났을 때: 보상·기록을 남기고 쉬기(또는 다음 회차 기다림)로 */
+      const endPomodoroRound = (
+        run: PomodoroRun,
+        session: FocusSession,
+        outcome: 'done' | 'away' | 'gaveUp',
+      ) => {
+        const isLast = run.round >= run.plan.rounds;
+        if (outcome === 'done') {
+          const minutes = session.minutes;
+          const treats = get().completeStudy(minutes, { pomodoro: true });
+          const results = [...run.results, 'done' as const];
+          const allDone = isLast && results.every((r) => r === 'done');
+          const bonus = allDone ? earnWithinCap(ECONOMY.pomodoro.setBonusTreats) : 0;
+          const capped =
+            run.capped ||
+            treats < studyReward(minutes) ||
+            (allDone && bonus < ECONOMY.pomodoro.setBonusTreats);
+          set({
+            focusSession: null,
+            pomodoro: {
+              ...run,
+              results,
+              phase: 'break',
+              breakStartedAt: Date.now(),
+              breakMinutes: isLast ? run.plan.longBreakMinutes : run.plan.breakMinutes,
+              treats: run.treats + treats,
+              bonus,
+              capped,
+              focusedMinutes: run.focusedMinutes + minutes,
+              last: { kind: 'done', treats },
+            },
+          });
+          return;
+        }
+        // 이 회차만 놓친다. 앞에서 받은 보상과 기록은 그대로. 집중한 만큼은 기록에 남긴다
+        const loggedMinutes = focusedMinutes(session, Date.now());
+        set((s) => ({
+          focusSession: null,
+          studySessions:
+            loggedMinutes > 0
+              ? [...s.studySessions, { date: todayKey(), minutes: loggedMinutes, completed: false, pomodoro: true }]
+              : s.studySessions,
+          pomodoro: {
+            ...run,
+            results: [...run.results, 'failed'],
+            round: isLast ? run.round : run.round + 1,
+            phase: 'next',
+            focusedMinutes: run.focusedMinutes + loggedMinutes,
+            last: { kind: 'failed', loggedMinutes },
+          },
+        }));
+        if (isLast) get().finishPomodoro();
+      };
+
+      return {
       ...createInitialData(),
 
       addTreats: (amount) => set((s) => ({ treats: s.treats + Math.max(0, amount) })),
@@ -172,11 +307,21 @@ export const useGameStore = create<GameState>()(
         const earnedSoFar = s.earnedDate === today ? s.earnedToday : 0;
         const room = Math.max(0, ECONOMY.studyDailyCap - earnedSoFar);
         const reward = clamp(meditationReward(minutes), 0, room);
-        set({ treats: s.treats + reward, earnedToday: earnedSoFar + reward, earnedDate: today });
+        set({
+          treats: s.treats + reward,
+          earnedToday: earnedSoFar + reward,
+          earnedDate: today,
+          restSessions: [...s.restSessions, { date: today, minutes }],
+        });
         return reward;
       },
 
-      completeStudy: (minutes) => {
+      logRest: (minutes) => {
+        if (minutes <= 0) return;
+        set((s) => ({ restSessions: [...s.restSessions, { date: todayKey(), minutes, completed: false }] }));
+      },
+
+      completeStudy: (minutes, opts) => {
         const today = todayKey();
         const s = get();
         const earnedSoFar = s.earnedDate === today ? s.earnedToday : 0;
@@ -186,7 +331,7 @@ export const useGameStore = create<GameState>()(
           treats: s.treats + reward,
           earnedToday: earnedSoFar + reward,
           earnedDate: today,
-          studySessions: [...s.studySessions, { date: today, minutes }],
+          studySessions: [...s.studySessions, { date: today, minutes, ...(opts?.pomodoro && { pomodoro: true }) }],
         });
         return reward;
       },
@@ -213,6 +358,19 @@ export const useGameStore = create<GameState>()(
       finishOnboarding: () => set({ onboardingSeen: true }),
       setSoundOn: (on) => set({ soundOn: on }),
       touchVisit: () => set({ lastVisitAt: Date.now() }),
+
+      openNote: () => set({ noteDate: todayKey() }),
+
+      drawFact: () => {
+        const total = en.catFacts.length;
+        const recent = get().recentFacts;
+        const fresh = Array.from({ length: total }, (_, i) => i).filter((i) => !recent.includes(i));
+        const pool = fresh.length > 0 ? fresh : Array.from({ length: total }, (_, i) => i);
+        const index = pool[Math.floor(Math.random() * pool.length)];
+        // 사실의 절반쯤을 보고 나서야 같은 사실이 다시 나올 수 있다
+        set({ recentFacts: [index, ...recent].slice(0, Math.floor(total / 2)) });
+        return index;
+      },
 
       feedCat: (kind) => {
         const s = get();
@@ -270,15 +428,21 @@ export const useGameStore = create<GameState>()(
       endFocus: (outcome) => {
         const session = get().focusSession;
         if (!session) return;
+        const run = get().pomodoro;
+        if (run && run.phase === 'focus') {
+          endPomodoroRound(run, session, outcome);
+          return;
+        }
         if (outcome === 'done') {
           const treats = get().completeStudy(session.minutes);
           const capped = treats < studyReward(session.minutes);
+          const factIndex = get().drawFact();
           set({
             focusSession: null,
-            focusResult: { kind: 'done', minutes: session.minutes, treats, capped },
+            focusResult: { kind: 'done', minutes: session.minutes, treats, capped, factIndex },
           });
         } else {
-          // 보상은 없지만, 집중한 시간만큼은 Study log에 남긴다
+          // 보상은 없지만, 집중한 시간만큼은 Activity log에 남긴다
           const loggedMinutes = focusedMinutes(session, Date.now());
           set((s) => ({
             focusSession: null,
@@ -293,10 +457,58 @@ export const useGameStore = create<GameState>()(
 
       clearFocusResult: () => set({ focusResult: null }),
 
+      startPomodoro: (plan, speed) => {
+        set({
+          pomodoro: {
+            plan,
+            speed,
+            round: 1,
+            results: [],
+            phase: 'focus',
+            breakStartedAt: 0,
+            breakMinutes: 0,
+            treats: 0,
+            bonus: 0,
+            capped: false,
+            focusedMinutes: 0,
+            last: null,
+            factIndex: -1,
+          },
+        });
+        get().startFocus(plan.focusMinutes, speed);
+      },
+
+      nextPomodoroRound: () => {
+        const run = get().pomodoro;
+        if (!run || run.phase === 'focus' || run.phase === 'finished') return;
+        // 쉬는 중이면 이번 회차는 끝난 것 → 다음 회차로. 놓친 뒤(next)면 이미 round가 다음 회차
+        const round = run.phase === 'break' ? run.round + 1 : run.round;
+        if (round > run.plan.rounds) {
+          get().finishPomodoro();
+          return;
+        }
+        set({ pomodoro: { ...run, round, phase: 'focus', last: null } });
+        get().startFocus(run.plan.focusMinutes, run.speed);
+      },
+
+      finishPomodoro: () => {
+        const run = get().pomodoro;
+        if (!run || run.phase === 'finished') return;
+        if (run.phase === 'focus' && get().focusSession) get().endFocus('gaveUp');
+        const now = get().pomodoro ?? run;
+        // 마지막 회차를 그만둔 경우는 endFocus가 이미 결과로 보냈다
+        if (now.phase === 'finished') return;
+        const factIndex = now.results.includes('done') ? get().drawFact() : -1;
+        set({ pomodoro: { ...now, phase: 'finished', factIndex } });
+      },
+
+      clearPomodoro: () => set({ pomodoro: null }),
+
       saveCatLook: (look) => set((s) => ({ catCreated: true, cat: { ...s.cat, ...look } })),
 
       resetData: () => set(createInitialData()),
-    }),
+      };
+    },
     {
       name: 'purrlog-game',
       version: 3,
@@ -317,10 +529,13 @@ export const useGameStore = create<GameState>()(
         spendTreats,
         completeStudy,
         completeRest,
+        logRest,
         petCat,
         finishOnboarding,
         setSoundOn,
         touchVisit,
+        drawFact,
+        openNote,
         feedCat,
         buyFurniture,
         placeFurniture,
@@ -329,6 +544,10 @@ export const useGameStore = create<GameState>()(
         setFocusBackgroundAt,
         endFocus,
         clearFocusResult,
+        startPomodoro,
+        nextPomodoroRound,
+        finishPomodoro,
+        clearPomodoro,
         saveCatLook,
         resetData,
         ...data

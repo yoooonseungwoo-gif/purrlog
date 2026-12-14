@@ -13,6 +13,8 @@ type Options = {
   hungry: boolean;
   /** 꾸미기·밥 먹는 중에는 저절로 말하지 않는다 */
   idleEnabled: boolean;
+  /** 야옹 소리가 실제로 났을 때 */
+  onMeow?: () => void;
 };
 
 /**
@@ -22,14 +24,24 @@ type Options = {
  * - 오랜만에 들어왔거나 Treats를 받았으면 Room을 볼 때 먼저 말한다.
  * - 가끔 저절로 한마디 한다.
  */
-export function useCatTalk({ hungry, idleEnabled }: Options) {
+export function useCatTalk({ hungry, idleEnabled, onMeow }: Options) {
   const [bubble, setBubble] = useState<Bubble | null>(null);
   const [focused, setFocused] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const welcomePending = useRef(false);
   const treatsAt = useRef(0);
   const hungryRef = useRef(hungry);
-  const meow = useMeow(CAT_TALK.meowCooldownMs);
+  const meowSound = useMeow(CAT_TALK.meowCooldownMs);
+  const onMeowRef = useRef(onMeow);
+  useEffect(() => {
+    onMeowRef.current = onMeow;
+  }, [onMeow]);
+  const meow = useCallback(
+    (chance: number) => {
+      if (meowSound(chance)) onMeowRef.current?.();
+    },
+    [meowSound],
+  );
 
   useEffect(() => {
     hungryRef.current = hungry;

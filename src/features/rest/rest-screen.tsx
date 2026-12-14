@@ -2,14 +2,16 @@ import { type AudioPlayer, useAudioPlayer } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '@/components/screen-header';
 import { ECONOMY, meditationReward } from '@/config/economy';
+import type { Mood } from '@/features/cat/cat-layers';
 import { CatView } from '@/features/cat/cat-view';
+import { FactCard } from '@/features/facts/fact-card';
 import { feedbackOn } from '@/features/feedback/feedback';
 import { formatRemaining } from '@/features/focus/focus-timer';
 import { RewardCount } from '@/features/focus/reward-count';
@@ -48,12 +50,18 @@ function startPurr(player: AudioPlayer) {
   player.play();
 }
 
-type Run = { minutes: number; endsAt: number };
-type Result = { minutes: number; treats: number; capped: boolean };
+type Run = { minutes: number; startedAt: number; endsAt: number; speed: number };
+
+/** 시작부터 지금까지 명상한 분 (끝난 분만, 개발용 빠르게 포함) */
+const meditatedMinutes = (r: Run, now: number) =>
+  Math.min(r.minutes, Math.max(0, Math.floor(((Math.min(now, r.endsAt) - r.startedAt) * r.speed) / 60_000)));
+type Result = { minutes: number; treats: number; capped: boolean; factIndex: number };
 
 export function RestScreen() {
   const cat = useGameStore((s) => s.cat);
   const completeRest = useGameStore((s) => s.completeRest);
+  const logRest = useGameStore((s) => s.logRest);
+  const drawFact = useGameStore((s) => s.drawFact);
   const earnedToday = useGameStore((s) => (s.earnedDate === todayKey() ? s.earnedToday : 0));
   const m = ECONOMY.meditation;
 
@@ -63,8 +71,15 @@ export function RestScreen() {
   const [devFast, setDevFast] = useState(false);
   const [run, setRun] = useState<Run | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  /** End로 중간에 끝냈을 때 기록된 분 (시무룩한 고양이 화면) */
+  const [stopped, setStopped] = useState<number | null>(null);
   const [now, setNow] = useState(nowMs);
 
+  /** 그만둘 때 기록할 진행 중 세션 (끝나면 비운다) */
+  const runRef = useRef<Run | null>(null);
+  useEffect(() => {
+    runRef.current = run;
+  }, [run]);
   const player = useAudioPlayer(PURR);
   const { phase, level } = useBreathCycle(run !== null, inhale * 1000, exhale * 1000);
 
@@ -82,15 +97,21 @@ export function RestScreen() {
     if (!run) return;
     const tick = setInterval(() => setNow(Date.now()), 500);
     const done = setTimeout(() => {
+      runRef.current = null;
       const treats = completeRest(run.minutes);
-      setResult({ minutes: run.minutes, treats, capped: treats < meditationReward(run.minutes) });
+      setResult({
+        minutes: run.minutes,
+        treats,
+        capped: treats < meditationReward(run.minutes),
+        factIndex: drawFact(),
+      });
       setRun(null);
     }, Math.max(0, run.endsAt - Date.now()));
     return () => {
       clearInterval(tick);
       clearTimeout(done);
     };
-  }, [run, completeRest]);
+  }, [run, completeRest, drawFact]);
 
   // 끝나거나 화면을 나가면 소리·화면 켜짐 유지 정리
   useEffect(() => {
@@ -104,30 +125,44 @@ export function RestScreen() {
     const speed = __DEV__ && devFast ? REST_FEEL.devSpeed : 1;
     const startedAt = Date.now();
     setNow(startedAt);
-    setRun({ minutes, endsAt: startedAt + (minutes * 60_000) / speed });
+    setRun({ minutes, startedAt, endsAt: startedAt + (minutes * 60_000) / speed, speed });
     activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     if (feedbackOn()) startPurr(player);
   };
 
-  // 중간에 그만두면 준비 화면으로 (벌 없음, 보상 없음)
-  const stop = () => setRun(null);
+  // 중간에 그만두면 준비 화면으로 (벌 없음, 보상 없음). 그때까지 한 시간은 기록에 남는다
+  const stop = useCallback(() => {
+    const r = runRef.current;
+    if (!r) return;
+    runRef.current = null;
+    logRest(meditatedMinutes(r, Date.now()));
+    setRun(null);
+  }, [logRest]);
   const finish = () => setResult(null);
+  /** End 버튼: 그만두고, 고양이가 잠깐 시무룩해한다 (벌은 없다) */
+  const end = () => {
+    const r = runRef.current;
+    if (!r) return;
+    const logged = meditatedMinutes(r, Date.now());
+    stop();
+    setStopped(logged);
+  };
 
   // 다른 탭으로 가면 그만둔 것으로 본다 (골골송이 다른 화면에서 계속 나지 않게)
-  useFocusEffect(useCallback(() => () => setRun(null), []));
+  useFocusEffect(useCallback(() => stop, [stop]));
 
   const circleStyle = useAnimatedStyle(() => {
     const { circleMin, circleMax } = REST_FEEL;
     return { transform: [{ scale: circleMin + (circleMax - circleMin) * level.value }] };
   });
 
-  const scene = (
+  const scene = (mood: Mood = 'sleepy') => (
     <View style={styles.scene}>
       <Animated.View style={[styles.circle, circleStyle]} />
       <CatView
         furColor={cat.furColor}
         pattern={cat.pattern}
-        mood="sleepy"
+        mood={mood}
         size={CAT_SIZE}
         breathDrive={level}
       />
@@ -144,15 +179,37 @@ export function RestScreen() {
           <Text style={styles.phase} accessibilityLiveRegion="polite">
             {phase === 'in' ? 'Breathe in' : 'Breathe out'}
           </Text>
-          {scene}
+          {scene()}
           <Text style={styles.remaining}>{formatRemaining(remaining)}</Text>
         </View>
         <View style={styles.bottom}>
           <Pressable
-            onPress={stop}
+            onPress={end}
             accessibilityRole="button"
             style={({ pressed }) => [styles.ghostButton, pressed && styles.pressed]}>
             <Text style={styles.ghostText}>End</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ── 중간에 끝냄 ──
+  if (stopped !== null) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <StatusBar style="light" />
+        <View style={styles.center}>
+          {scene('sad')}
+          <Text style={styles.title}>Let&apos;s rest together next time</Text>
+          {stopped > 0 && <Text style={styles.sub}>{stopped} min added to your log</Text>}
+        </View>
+        <View style={styles.bottom}>
+          <Pressable
+            onPress={() => setStopped(null)}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
+            <Text style={styles.primaryText}>OK</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -165,11 +222,12 @@ export function RestScreen() {
       <SafeAreaView style={styles.safe} edges={['top']}>
         <StatusBar style="light" />
         <View style={styles.center}>
-          {scene}
+          {scene('happy')}
           <Text style={styles.title}>Well rested</Text>
           <Text style={styles.sub}>{result.minutes} min together</Text>
           {result.treats > 0 && <RewardCount amount={result.treats} />}
           {result.capped && <Text style={styles.limit}>{DAILY_LIMIT_MESSAGE}</Text>}
+          <FactCard index={result.factIndex} dark />
         </View>
         <View style={styles.bottom}>
           <Pressable
@@ -191,7 +249,7 @@ export function RestScreen() {
       <ScreenHeader title="Meditation" dark />
       <View style={styles.center}>
         <Text style={styles.title}>Rest together</Text>
-        {scene}
+        {scene()}
 
         <View style={styles.presets}>
           {m.presets.map((p) => (

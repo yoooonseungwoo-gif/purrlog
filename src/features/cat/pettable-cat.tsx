@@ -1,6 +1,6 @@
 import { useAudioPlayer } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 
 import { feedbackOn, purrBuzz, useSound } from '@/features/feedback/feedback';
@@ -41,6 +41,15 @@ type Props = {
   size?: number;
   /** 고양이를 톡 탭했을 때 (문지르기가 아닐 때) */
   onTap?: () => void;
+  /** 문지르기를 시작할 때 */
+  onPetStart?: () => void;
+  /**
+   * 고양이를 감싼 화면이 커지거나 작아져 있을 때 그 배율 (방에서 가까이 왔을 때).
+   * 웹에서는 손가락 위치가 이 배율만큼 커져서 오므로 되돌린다 (휴대폰은 이미 맞게 온다)
+   */
+  touchScale?: () => number;
+  /** 밥 먹는 중: 고개를 숙였다 드는 움직임 */
+  nodding?: boolean;
 };
 
 /**
@@ -48,7 +57,9 @@ type Props = {
  * - 문지르기(드래그): 머리·턱이면 기쁜 표정, 등이면 꼬리를 빠르게. 진동 + 골골송 + 하트.
  * - 탭: 귀만 움찔.
  */
-export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, onTap }: Props) {
+export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, onTap, onPetStart, touchScale, nodding = false }: Props) {
+  /** 손가락 위치를 고양이 캔버스 안의 위치(px)로 */
+  const local = (v: number) => (Platform.OS === 'web' && touchScale ? v / touchScale() : v);
   const petCat = useGameStore((s) => s.petCat);
   const player = useAudioPlayer(PURR);
   const playTreats = useSound('treats');
@@ -82,6 +93,7 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
   };
 
   const startPetting = (x: number, y: number) => {
+    onPetStart?.();
     petting.current = true;
     if (afterglowTimer.current) clearTimeout(afterglowTimer.current);
     setAfterglow(null);
@@ -136,15 +148,15 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
   const pan = usePanGesture({
     runOnJS: true,
     minDistance: PET_FEEL.minDragPx,
-    onActivate: (e) => moveFinger(e.x, e.y),
-    onUpdate: (e) => moveFinger(e.x, e.y),
+    onActivate: (e) => moveFinger(local(e.x), local(e.y)),
+    onUpdate: (e) => moveFinger(local(e.x), local(e.y)),
     onFinalize: () => stopPetting(),
   });
 
   const tap = useTapGesture({
     runOnJS: true,
     onActivate: (e) => {
-      if (petZoneAt((e.x / size) * 100, (e.y / size) * 100)) {
+      if (petZoneAt((local(e.x) / size) * 100, (local(e.y) / size) * 100)) {
         setEarTwitchKey((k) => k + 1);
         onTap?.();
       }
@@ -154,7 +166,8 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
   const gesture = useCompetingGestures(pan, tap);
 
   const activeZone = zone ?? afterglow;
-  const shownMood: Mood = activeZone === 'head' || activeZone === 'chin' ? 'happy' : mood;
+  // 골골거리는 동안(어디를 쓰다듬든)과 그 여운 동안은 행복한 얼굴
+  const shownMood: Mood = activeZone ? 'happy' : mood;
 
   return (
     <GestureDetector gesture={gesture}>
@@ -166,6 +179,7 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
           size={size}
           tailFast={activeZone === 'back'}
           earTwitchKey={earTwitchKey}
+          nodding={nodding}
         />
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           {floats.map((f) => (

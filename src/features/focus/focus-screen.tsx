@@ -4,10 +4,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '@/components/screen-header';
 import { ECONOMY, studyReward } from '@/config/economy';
+import { FactCard } from '@/features/facts/fact-card';
 import { useGameStore } from '@/store/game-store';
 import { todayKey } from '@/utils/date';
 
 import { clampFocusMinutes, focusRemainingMs, formatRemaining } from './focus-timer';
+import {
+  defaultCustomPlan,
+  planFor,
+  PomodoroRunView,
+  type PomodoroPresetId,
+  PomodoroSetup,
+  RoundDots,
+} from './pomodoro';
 import { RewardCount } from './reward-count';
 import { StudyScene } from './study-scene';
 
@@ -63,13 +72,20 @@ const DISPLAY_REFRESH_MS = 250;
 const nowMs = () => Date.now();
 
 const GIVE_UP_MESSAGE = 'Give up? Your cat will be a little sad.';
+const GIVE_UP_ROUND_MESSAGE = 'Give up this round? Rounds you finished stay yours.';
 
-function confirmGiveUp(onConfirm: () => void) {
+type Mode = 'single' | 'pomodoro';
+const MODES: { id: Mode; label: string }[] = [
+  { id: 'single', label: 'Single' },
+  { id: 'pomodoro', label: 'Pomodoro' },
+];
+
+function confirmGiveUp(onConfirm: () => void, message = GIVE_UP_MESSAGE) {
   if (Platform.OS === 'web') {
-    if (window.confirm(GIVE_UP_MESSAGE)) onConfirm();
+    if (window.confirm(message)) onConfirm();
     return;
   }
-  Alert.alert(GIVE_UP_MESSAGE, undefined, [
+  Alert.alert(message, undefined, [
     { text: 'Keep going', style: 'cancel' },
     { text: 'Give up', style: 'destructive', onPress: onConfirm },
   ]);
@@ -82,6 +98,11 @@ export function FocusScreen() {
   const startFocus = useGameStore((s) => s.startFocus);
   const endFocus = useGameStore((s) => s.endFocus);
   const clearFocusResult = useGameStore((s) => s.clearFocusResult);
+  const pomodoro = useGameStore((s) => s.pomodoro);
+  const startPomodoro = useGameStore((s) => s.startPomodoro);
+  const [mode, setMode] = useState<Mode>('single');
+  const [presetId, setPresetId] = useState<PomodoroPresetId>('classic');
+  const [customPlan, setCustomPlan] = useState(defaultCustomPlan);
   const earnedToday = useGameStore((s) => (s.earnedDate === todayKey() ? s.earnedToday : 0));
 
   const [minutes, setMinutes] = useState<number>(ECONOMY.focusTime.defaultMinutes);
@@ -114,15 +135,27 @@ export function FocusScreen() {
       <SafeAreaView style={styles.safe} edges={['top']}>
         <View style={styles.center}>
           <Text style={styles.timer}>{formatRemaining(focusRemainingMs(session, now))}</Text>
-          <Text style={styles.sub}>
-            {session.minutes} min focus{session.speed !== 1 ? `  ·  ${session.speed}× (dev)` : ''}
-          </Text>
+          {pomodoro ? (
+            <>
+              <Text style={styles.sub}>
+                Focus · Round {pomodoro.round} of {pomodoro.plan.rounds}
+                {session.speed !== 1 ? `  ·  ${session.speed}× (dev)` : ''}
+              </Text>
+              <RoundDots run={pomodoro} active />
+            </>
+          ) : (
+            <Text style={styles.sub}>
+              {session.minutes} min focus{session.speed !== 1 ? `  ·  ${session.speed}× (dev)` : ''}
+            </Text>
+          )}
           {scene(dozing ? 'sleepy' : 'neutral')}
           <Text style={styles.hint}>Keep the app open while focusing.</Text>
         </View>
         <View style={styles.bottom}>
           <Pressable
-            onPress={() => confirmGiveUp(() => endFocus('gaveUp'))}
+            onPress={() =>
+              confirmGiveUp(() => endFocus('gaveUp'), pomodoro ? GIVE_UP_ROUND_MESSAGE : GIVE_UP_MESSAGE)
+            }
             style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
             <Text style={styles.secondaryText}>Give up</Text>
           </Pressable>
@@ -130,6 +163,9 @@ export function FocusScreen() {
       </SafeAreaView>
     );
   }
+
+  // ── 포모도로: 쉬는 시간·회차 사이·결과 ──
+  if (pomodoro) return <PomodoroRunView run={pomodoro} />;
 
   // ── 결과 ──
   if (result) {
@@ -144,6 +180,9 @@ export function FocusScreen() {
               <Text style={styles.resultText}>{result.minutes} min focused</Text>
               {result.treats > 0 && <RewardCount amount={result.treats} />}
               {result.capped && <Text style={styles.limitText}>{DAILY_LIMIT_MESSAGE}</Text>}
+              <View style={styles.factSpot}>
+                <FactCard index={result.factIndex} />
+              </View>
             </>
           ) : (
             <>
@@ -176,40 +215,68 @@ export function FocusScreen() {
       <View style={styles.center}>{scene('neutral')}</View>
 
       <View style={styles.bottom}>
-        <View style={styles.row}>
-          {presets.map((m) => (
-            <Pressable
-              key={m}
-              onPress={() => setMinutes(m)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: minutes === m }}
-              style={[styles.chip, minutes === m && styles.chipOn]}>
-              <Text style={[styles.chipText, minutes === m && styles.chipTextOn]}>{m} min</Text>
-            </Pressable>
-          ))}
+        <View style={styles.segment} accessibilityRole="tablist">
+          {MODES.map((m) => {
+            const on = mode === m.id;
+            return (
+              <Pressable
+                key={m.id}
+                onPress={() => setMode(m.id)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                style={[styles.segmentItem, on && styles.segmentOn]}>
+                <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{m.label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
 
-        <View style={styles.stepper}>
-          <Pressable
-            onPress={() => setMinutes((m) => clampFocusMinutes(m - step))}
-            disabled={minutes <= min}
-            accessibilityLabel={`${step} minutes less`}
-            style={[styles.stepButton, minutes <= min && styles.disabled]}>
-            <Text style={styles.stepText}>−</Text>
-          </Pressable>
-          <Text style={styles.minutes}>{minutes} min</Text>
-          <Pressable
-            onPress={() => setMinutes((m) => clampFocusMinutes(m + step))}
-            disabled={minutes >= max}
-            accessibilityLabel={`${step} minutes more`}
-            style={[styles.stepButton, minutes >= max && styles.disabled]}>
-            <Text style={styles.stepText}>+</Text>
-          </Pressable>
-        </View>
+        {mode === 'pomodoro' ? (
+          <PomodoroSetup
+            presetId={presetId}
+            onPreset={setPresetId}
+            custom={customPlan}
+            onCustom={setCustomPlan}
+            capLeft={capLeft}
+          />
+        ) : (
+          <>
+            <View style={styles.row}>
+              {presets.map((m) => (
+                <Pressable
+                  key={m}
+                  onPress={() => setMinutes(m)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: minutes === m }}
+                  style={[styles.chip, minutes === m && styles.chipOn]}>
+                  <Text style={[styles.chipText, minutes === m && styles.chipTextOn]}>{m} min</Text>
+                </Pressable>
+              ))}
+            </View>
 
-        <Text style={styles.sub}>
-          {reward > 0 ? `+${reward} Treats when you finish` : DAILY_LIMIT_MESSAGE}
-        </Text>
+            <View style={styles.stepper}>
+              <Pressable
+                onPress={() => setMinutes((m) => clampFocusMinutes(m - step))}
+                disabled={minutes <= min}
+                accessibilityLabel={`${step} minutes less`}
+                style={[styles.stepButton, minutes <= min && styles.disabled]}>
+                <Text style={styles.stepText}>−</Text>
+              </Pressable>
+              <Text style={styles.minutes}>{minutes} min</Text>
+              <Pressable
+                onPress={() => setMinutes((m) => clampFocusMinutes(m + step))}
+                disabled={minutes >= max}
+                accessibilityLabel={`${step} minutes more`}
+                style={[styles.stepButton, minutes >= max && styles.disabled]}>
+                <Text style={styles.stepText}>+</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.sub}>
+              {reward > 0 ? `+${reward} Treats when you finish` : DAILY_LIMIT_MESSAGE}
+            </Text>
+          </>
+        )}
 
         {__DEV__ && (
           <View style={styles.devRow}>
@@ -219,7 +286,11 @@ export function FocusScreen() {
         )}
 
         <Pressable
-          onPress={() => startFocus(minutes, __DEV__ && devFast ? DEV_SPEED : 1)}
+          onPress={() => {
+            const speed = __DEV__ && devFast ? DEV_SPEED : 1;
+            if (mode === 'pomodoro') startPomodoro(planFor(presetId, customPlan), speed);
+            else startFocus(minutes, speed);
+          }}
           style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
           <Text style={styles.primaryText}>Start</Text>
         </Pressable>
@@ -233,11 +304,17 @@ const ACCENT = '#E8964A';
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  factSpot: { alignSelf: 'stretch', paddingHorizontal: 24 },
   bottom: { paddingHorizontal: 24, paddingBottom: 24, gap: 14 },
   timer: { fontSize: 72, fontWeight: '800', fontVariant: ['tabular-nums'] },
   sub: { fontSize: 14, color: '#777', textAlign: 'center' },
   hint: { fontSize: 13, color: '#999' },
   row: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
+  segment: { flexDirection: 'row', padding: 4, borderRadius: 12, backgroundColor: '#EFE6DB' },
+  segmentItem: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
+  segmentOn: { backgroundColor: '#fff' },
+  segmentText: { fontSize: 14, fontWeight: '700', color: '#8A7A6C' },
+  segmentTextOn: { color: '#3B2A22' },
   chip: { paddingVertical: 10, paddingHorizontal: 18, borderRadius: 20, backgroundColor: '#ececec' },
   chipOn: { backgroundColor: '#333' },
   chipText: { fontSize: 15, color: '#333' },

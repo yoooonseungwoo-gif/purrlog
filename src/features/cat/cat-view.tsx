@@ -20,8 +20,14 @@ import {
   isPatternId,
   type PatternId,
 } from './appearance';
-import { CAT_IMAGES, CAT_LAYERS, TAIL_PIVOT, type CatLayer, type Mood } from './cat-layers';
-import type { PlaceholderLayer } from './placeholders';
+import {
+  CAT_IMAGES,
+  CAT_LAYERS,
+  TAIL_PIVOT,
+  type CatLayer,
+  type FaceState,
+  type Mood,
+} from './cat-layers';
 
 // ───────────────────────────────────────────────
 // 움직임 수치 — 여기 값만 바꾸면 된다
@@ -54,6 +60,15 @@ export const CAT_MOTION = {
     fastAngleDeg: 12,
     fastPeriodMs: 600,
   },
+  /** 밥 먹을 때 고개 끄덕임: 머리(귀·얼굴 포함)가 아래로 숙였다 올라오기를 반복 */
+  nod: {
+    /** 숙이는 깊이 (캔버스 크기의 %) */
+    dropPercent: 5,
+    /** 숙일 때 살짝 앞으로 기우는 각도(도) */
+    tiltDeg: 4,
+    /** 한 번 숙였다 드는 시간(ms) */
+    periodMs: 520,
+  },
   /** 귀 움찔: 위로 살짝 올라갔다 내려오기를 반복 */
   earTwitch: {
     /** 올라가는 높이 (캔버스 크기의 %) */
@@ -83,6 +98,8 @@ type Props = {
   earTwitchKey?: number;
   /** 밖에서 숨쉬기를 움직일 때 (0 = 날숨 끝, 1 = 들숨 끝). 없으면 평소처럼 천천히 숨쉰다 */
   breathDrive?: SharedValue<number>;
+  /** 밥 먹는 중: 고개를 숙였다 든다 */
+  nodding?: boolean;
   style?: StyleProp<ViewStyle>;
 };
 
@@ -95,18 +112,20 @@ export function CatView({
   tailFast = false,
   earTwitchKey = 0,
   breathDrive,
+  nodding = false,
   style,
 }: Props) {
   const fur = FUR_COLORS[isFurColorId(furColor) ? furColor : DEFAULT_FUR_COLOR];
   const patternId = isPatternId(pattern) ? pattern : DEFAULT_PATTERN;
-  const sleepy = mood === 'sleepy';
+  // 깜빡임은 기본 얼굴일 때만 (웃는·슬픈·자는 얼굴은 그대로)
+  const canBlink = mood === 'neutral';
 
   const breath = useBreathing();
   const tail = useTailSwing(tailFast);
   const earLift = useEarTwitch(earTwitchKey);
-  const blinking = useBlink(!sleepy);
-  // 눈 그림은 한 번에 하나만 그린다 (졸림이거나 깜빡이는 중이면 감은 눈)
-  const eyesClosed = sleepy || blinking;
+  const nod = useNod(nodding);
+  const blinking = useBlink(canBlink);
+  const face: FaceState = canBlink && blinking ? 'blink' : mood;
 
   const breathStyle = useAnimatedStyle(() => {
     if (!breathDrive) return { transform: [{ scaleY: breath.value }] };
@@ -115,6 +134,12 @@ export function CatView({
     return { transform: [{ scaleX: 1 + (deepScaleX - 1) * d }, { scaleY: 1 + (deepScaleY - 1) * d }] };
   });
   const tailStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${tail.value}deg` }] }));
+  const headStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateY: (nod.value * CAT_MOTION.nod.dropPercent * size) / 100 },
+      { rotate: `${nod.value * CAT_MOTION.nod.tiltDeg}deg` },
+    ],
+  }));
   const earsStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: (-earLift.value * CAT_MOTION.earTwitch.liftPercent * size) / 100 }],
   }));
@@ -124,8 +149,14 @@ export function CatView({
       style={[{ width: size, height: size }, styles.breathOrigin, breathStyle, style]}
       pointerEvents="none">
       {CAT_LAYERS.map((layer) => {
-        const content = renderLayer(layer, { size, fur, patternId, mood });
-        if (!content) return null;
+        const drawn = renderLayer(layer, { fur, patternId, face });
+        if (!drawn) return null;
+        // 머리에 붙은 레이어는 고개 끄덕임을 같이 받는다
+        const content = layer.onHead ? (
+          <Animated.View style={[styles.fill, styles.headOrigin, headStyle]}>{drawn}</Animated.View>
+        ) : (
+          drawn
+        );
 
         switch (layer.motion) {
           case 'tail':
@@ -140,12 +171,6 @@ export function CatView({
                 {content}
               </Animated.View>
             );
-          case 'eyesOpen':
-            if (eyesClosed) return null;
-            break;
-          case 'eyesClosed':
-            if (!eyesClosed) return null;
-            break;
         }
         return (
           <View key={layer.id} style={styles.fill}>
@@ -182,6 +207,24 @@ function useTailSwing(fast: boolean) {
     );
     return () => cancelAnimation(v);
   }, [fast, v]);
+  return v;
+}
+
+/** 0 = 고개 든 상태, 1 = 가장 숙인 상태 */
+function useNod(active: boolean) {
+  const v = useSharedValue(0);
+  useEffect(() => {
+    if (!active) {
+      v.value = withTiming(0, { duration: 150 });
+      return;
+    }
+    const half = CAT_MOTION.nod.periodMs / 2;
+    v.value = withRepeat(
+      withSequence(withTiming(1, { duration: half, easing: smooth }), withTiming(0, { duration: half, easing: smooth })),
+      -1,
+    );
+    return () => cancelAnimation(v);
+  }, [active, v]);
   return v;
 }
 
@@ -228,38 +271,30 @@ function useBlink(enabled: boolean) {
 // ── 레이어 그리기 ──
 
 type RenderCtx = {
-  size: number;
   fur: (typeof FUR_COLORS)[keyof typeof FUR_COLORS];
   patternId: PatternId;
-  mood: Mood;
+  face: FaceState;
 };
 
-function renderLayer(layer: CatLayer, { size, fur, patternId, mood }: RenderCtx): ReactNode {
+function renderLayer(layer: CatLayer, { fur, patternId, face }: RenderCtx): ReactNode {
   const tint =
     layer.paint === 'fur' ? fur.color : layer.paint === 'pattern' ? fur.patternColor : undefined;
   const variant =
-    layer.variantBy === 'pattern' ? patternId : layer.variantBy === 'mood' ? mood : undefined;
+    layer.variantBy === 'pattern' ? patternId : layer.variantBy === 'face' ? face : undefined;
 
-  // 무늬별/표정별 레이어는 그 값에 맞는 그림을 고른다
+  // 무늬별/얼굴별 레이어는 그 값에 맞는 그림을 고른다
   const entry = CAT_IMAGES[layer.id];
   const image = (
     variant ? (entry as Record<string, LayerImage>)[variant] : entry
   ) as LayerImage | undefined;
-
-  if (image != null) {
-    return (
-      <Image source={image} style={styles.fill} contentFit="contain" tintColor={tint ?? null} />
-    );
-  }
-
-  const p = layer.placeholder;
-  const Placeholder: PlaceholderLayer | undefined =
-    typeof p === 'function' ? p : variant ? p[variant] : undefined;
-  return Placeholder ? <Placeholder size={size} color={tint} /> : null;
+  if (image == null) return null;
+  return <Image source={image} style={styles.fill} contentFit="contain" tintColor={tint ?? null} />;
 }
 
 const styles = StyleSheet.create({
   fill: StyleSheet.absoluteFill,
   breathOrigin: { transformOrigin: '50% 100%' },
+  /** 목(머리 아래 가운데)을 축으로 숙인다 */
+  headOrigin: { transformOrigin: '51% 36%' },
   tailOrigin: { transformOrigin: `${TAIL_PIVOT.x}% ${TAIL_PIVOT.y}%` },
 });

@@ -39,10 +39,10 @@ export default function MyCatScreen() {
           <View style={styles.footer}>
             {savedAt !== null && <Text style={styles.saved}>Saved!</Text>}
             <Pressable
-              onPress={() => router.push('/study-log')}
+              onPress={() => router.push('/activity-log')}
               accessibilityRole="button"
               style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}>
-              <Text style={styles.settingLabel}>Study log</Text>
+              <Text style={styles.settingLabel}>Activity log</Text>
               <Text style={styles.chevron}>›</Text>
             </Pressable>
             <View style={styles.settingRow}>
