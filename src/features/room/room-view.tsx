@@ -77,7 +77,6 @@ import {
 } from './room-layout';
 import { unreachableSlots } from './perch-graph';
 import { CAT_PERCH } from './use-cat-perch';
-import { usePerfOn } from './perf-flags';
 import { TrimmedImage } from '@/features/trimmed-art';
 
 /** 고양이 그림 안에서 발이 닿는 높이 (그림 위쪽 0 ~ 아래쪽 1) */
@@ -273,7 +272,7 @@ export function RoomView({
   // 포만감을 누르면 밥그릇 쪽으로
   const bowlSpot = foodBowlSpot(placed);
   useEffect(() => {
-    if (bowlFocus > 0 && bowlSpot) glideTo(bowlSpot.x * W + W * 0.15, { zoom: ROOM_CAMERA.homeZoom, y: H });
+    if (bowlFocus > 0 && bowlSpot) glideTo(bowlSpot.x * W + W * 0.15, { zoom: camera.home, y: H });
     // 누를 때마다 한 번만
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bowlFocus]);
@@ -316,9 +315,9 @@ export function RoomView({
     } else if (activity === 'meditate') {
       glideTo(MEDITATE_SPOT.x * W, { zoom: ROOM_ACTIVITY.zoomMeditate, y: MEDITATE_SPOT.y * H - catPx * 0.5 });
     } else if (activity === 'break') {
-      glideTo(((desk.rest.x + desk.x) / 2) * W, { zoom: ROOM_CAMERA.homeZoom });
+      glideTo(((desk.rest.x + desk.x) / 2) * W, { zoom: camera.home });
     } else {
-      glideTo(camera.cx.get(), { zoom: ROOM_CAMERA.homeZoom });
+      glideTo(camera.cx.get(), { zoom: camera.home });
     }
     // 하는 일이 바뀔 때만
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -603,11 +602,6 @@ export function RoomView({
   };
 
   const layer = { width: worldW, height: H };
-  // 개발용 끄기 스위치 (Dev 패널)
-  const perfRoomArt = usePerfOn('roomArt');
-  const perfFurniture = usePerfOn('furniture');
-  const perfCat = usePerfOn('cat');
-  const perfFront = usePerfOn('front');
   const catName = cat.name || 'Cat';
 
   return (
@@ -618,9 +612,9 @@ export function RoomView({
 
           {/* 벽 */}
           <Animated.View style={[styles.layer, layer, wallStyle]} pointerEvents="box-none">
-            {perfRoomArt && <Walls W={W} H={H} camera={camera} />}
+            <Walls W={W} H={H} camera={camera} />
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
-              {perfFurniture && items
+              {items
                 .filter((i) => i.wall)
                 .map(({ slotId, item }) => (
                   <FurniturePreview
@@ -635,10 +629,10 @@ export function RoomView({
 
           {/* 바닥: 가구, 쪽지, 밥그릇, 고양이 */}
           <Animated.View style={[styles.layer, layer, floorStyle]} pointerEvents="box-none">
-            {perfRoomArt && <Floors W={W} H={H} />}
+            <Floors W={W} H={H} />
             {/* 러그·선반: 바닥 가구와 고양이보다 늘 뒤 */}
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
-              {perfFurniture && behindAll.map(({ slotId, item }) => (
+              {behindAll.map(({ slotId, item }) => (
                 <FurniturePreview
                   key={slotId}
                   item={item}
@@ -652,7 +646,7 @@ export function RoomView({
             {/* 원근: 바닥에 닿는 곳이 먼 것부터(zIndex 작은 것부터) 그려서 가까운 것이 먼 것을 가린다.
                 고양이는 그 사이에 끼어든다 (catOrderStyle). zIndex는 이 상자 안에서만 비교된다 */}
             <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-            {perfFurniture && drawables.map((d, i) => (
+            {drawables.map((d, i) => (
               <View key={d.key} style={[StyleSheet.absoluteFill, { zIndex: 2 * i }]} pointerEvents="none">
                 {d.node}
               </View>
@@ -676,9 +670,7 @@ export function RoomView({
               </View>
             )}
 
-            <Animated.View
-              style={[StyleSheet.absoluteFill, catOrderStyle, !perfCat && styles.perfHidden]}
-              pointerEvents="box-none">
+            <Animated.View style={[StyleSheet.absoluteFill, catOrderStyle]} pointerEvents="box-none">
             <RoomCat
               W={W}
               H={H}
@@ -781,7 +773,7 @@ export function RoomView({
           )}
 
           {/* 앞쪽 소품: 가장 빨리 움직인다 */}
-          {!decorating && !busy && perfFront && (
+          {!decorating && !busy && (
             <Animated.View style={[styles.layer, layer, frontStyle]} pointerEvents="none">
               {FOREGROUND_PROPS.map((p, i) => (
                 <View
@@ -1457,7 +1449,6 @@ function RoomCat({
 
 const styles = StyleSheet.create({
   roomClip: { overflow: 'hidden', backgroundColor: '#F6E9D7' },
-  perfHidden: { display: 'none' },
   ceiling: { position: 'absolute', justifyContent: 'flex-end' },
   ceilingShade: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(90,60,40,0.1)' },
   crown: { height: 10, backgroundColor: 'rgba(255,255,255,0.55)', borderTopWidth: 2, borderColor: 'rgba(90,60,40,0.18)' },

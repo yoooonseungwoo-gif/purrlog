@@ -22,11 +22,15 @@ import { HOME_ROOM, ROOM_COUNT } from './room-layout';
 // 카메라·패럴랙스 수치
 // ───────────────────────────────────────────────
 export const ROOM_CAMERA = {
-  /** 줌 아웃 한계: 1보다 작으면 방 위쪽 너머(천장)가 보인다 */
-  minZoom: 0.7,
+  /**
+   * 평소 배율·줌 아웃 한계는 '방 한 칸이 화면 너비를 꼭 채우는 배율'(fit)이다 (화면마다 다르다).
+   * 그 배율에서는 방이 한 칸씩 넘어간다 (손을 놓으면 가까운 방 가운데로 붙는다)
+   */
   maxZoom: 2.5,
-  /** 평소 배율 (처음 볼 때, 공부·명상이 끝나고 돌아올 때) */
-  homeZoom: 0.82,
+  /** 방 넘기기: 손을 놓은 뒤 방 가운데로 붙는 시간(ms) */
+  pageMs: 320,
+  /** 방 넘기기: 이 빠르기(px/s)보다 빠르게 밀면 반을 안 넘겨도 다음 방으로 */
+  pageFlingVelocity: 500,
   /** 손을 놓은 뒤 미끄러짐이 줄어드는 정도 (1에 가까울수록 오래 미끄러진다) */
   deceleration: 0.996,
   /** 이만큼(px) 움직여야 드래그로 본다 (고양이 쓰다듬기·탭과 헷갈리지 않게) */
@@ -37,7 +41,8 @@ export const ROOM_CAMERA = {
    * 층마다 움직이는 빠르기 (바닥 = 1). 작을수록 멀리 있는 것처럼 천천히 움직인다.
    * sky: 창문 너머 하늘, wall: 벽과 벽 가구, front: 화면 앞쪽 소품
    */
-  parallax: { sky: 0.35, wall: 0.88, front: 1.3 },
+  // 벽은 바닥과 같이 움직인다 (다르면 방 한 칸을 꽉 채워 볼 때 옆방 벽이 비어져 나온다)
+  parallax: { sky: 0.35, wall: 1, front: 1.3 },
 } as const;
 // ───────────────────────────────────────────────
 
@@ -52,6 +57,8 @@ export type RoomCamera = {
   /** 보이는 창 크기 */
   VW: number;
   VH: number;
+  /** 평소 배율: 방 한 칸이 화면 너비를 꼭 채운다 (줌 아웃 한계도 이것) */
+  home: number;
 };
 
 const clampTo = (v: number, min: number, max: number) => {
@@ -76,10 +83,14 @@ function bounds(W: number, H: number, VW: number, VH: number, z: number) {
 /** W·H: 방 한 칸 크기, VW·VH: 보이는 창 크기 (창이 방보다 크면 안 된다) */
 export function useRoomCamera(W: number, H: number, VW: number, VH: number, locked = false) {
   const refX = (HOME_ROOM + 0.5) * W;
+  // 방 한 칸이 화면 너비를 꼭 채우는 배율
+  const home = VW / W;
   const cx = useSharedValue(refX);
   // 창이 방보다 낮으면(넓은 화면) 바닥 쪽을 보여 준다
-  const z = useSharedValue<number>(ROOM_CAMERA.homeZoom);
-  const cy = useSharedValue(bounds(W, H, VW, VH, ROOM_CAMERA.homeZoom).minY);
+  const z = useSharedValue<number>(home);
+  const cy = useSharedValue(bounds(W, H, VW, VH, home).minY);
+  /** 드래그를 시작할 때 보던 방 (방 넘기기는 한 번에 한 칸만) */
+  const startRoom = useSharedValue(HOME_ROOM);
 
   const pan = usePanGesture({
     // 공부·명상 중에는 방을 움직이지 않는다
@@ -90,6 +101,7 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number, lock
       'worklet';
       cancelAnimation(cx);
       cancelAnimation(cy);
+      startRoom.set(clampTo(Math.floor(cx.get() / W), 0, ROOM_COUNT - 1));
     },
     onUpdate: (e) => {
       'worklet';
@@ -103,7 +115,18 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number, lock
       const k = z.get();
       const b = bounds(W, H, VW, VH, k);
       const deceleration = ROOM_CAMERA.deceleration;
-      cx.set(withDecay({ velocity: -e.velocityX / k, deceleration, clamp: [b.minX, b.maxX] }));
+      if (k <= home * 1.02) {
+        // 방 넘기기: 반 넘게 밀었거나 빠르게 밀면 옆방으로, 아니면 보던 방으로 돌아간다 (한 번에 한 칸)
+        const s = startRoom.get();
+        const offset = cx.get() / W - (s + 0.5);
+        const v = -e.velocityX;
+        let dir = Math.abs(offset) > 0.5 ? Math.sign(offset) : 0;
+        if (Math.abs(v) > ROOM_CAMERA.pageFlingVelocity && Math.sign(v) === Math.sign(offset || v)) dir = Math.sign(v);
+        const target = clampTo(s + dir, 0, ROOM_COUNT - 1);
+        cx.set(withTiming((target + 0.5) * W, { duration: ROOM_CAMERA.pageMs, easing: Easing.out(Easing.cubic) }));
+      } else {
+        cx.set(withDecay({ velocity: -e.velocityX / k, deceleration, clamp: [b.minX, b.maxX] }));
+      }
       if (b.maxY > b.minY) {
         cy.set(withDecay({ velocity: -e.velocityY / k, deceleration, clamp: [b.minY, b.maxY] }));
       }
@@ -121,7 +144,7 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number, lock
       'worklet';
       // 두 손가락 가운데(focal)에 있던 지점이 그 자리에 머물도록 확대한다
       const z0 = z.get();
-      const z1 = clampTo(z0 * e.scaleChange, ROOM_CAMERA.minZoom, ROOM_CAMERA.maxZoom);
+      const z1 = clampTo(z0 * e.scaleChange, home, ROOM_CAMERA.maxZoom);
       const fx = e.focalX - VW / 2;
       const fy = e.focalY - VH / 2;
       const wx = cx.get() + fx / z0;
@@ -139,8 +162,10 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number, lock
    * 긴 방 x(px)가 화면 가운데에 오게 부드럽게 옮긴다.
    * zoom을 주면 그 배율로, y를 주면 그 높이(px)가 가운데에 오게 (방 밖은 보이지 않게 맞춘다)
    */
-  const glideTo = (x: number, opts?: { zoom?: number; y?: number; ms?: number }) => {
+  const glideTo = (x0: number, opts?: { zoom?: number; y?: number; ms?: number }) => {
     const k = opts?.zoom ?? z.get();
+    // 평소 배율이면 방 사이에 걸치지 않게 그 방 가운데로
+    const x = k <= home * 1.02 ? (clampTo(Math.floor(x0 / W), 0, ROOM_COUNT - 1) + 0.5) * W : x0;
     const b = bounds(W, H, VW, VH, k);
     const timing = { duration: opts?.ms ?? ROOM_CAMERA.glideMs, easing: Easing.inOut(Easing.cubic) };
     cancelAnimation(cx);
@@ -150,7 +175,7 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number, lock
     if (opts?.zoom !== undefined) z.set(withTiming(k, timing));
   };
 
-  const camera: RoomCamera = { cx, cy, z, refX, W, H, VW, VH };
+  const camera: RoomCamera = { cx, cy, z, refX, W, H, VW, VH, home };
   // pinch: 고양이 쓰다듬기와 동시에 받을 수 있게 따로 넘긴다 (고양이 위에서도 두 손가락 확대)
   return { camera, gesture, glideTo, pinch };
 }

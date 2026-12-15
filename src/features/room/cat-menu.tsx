@@ -14,7 +14,6 @@ import { CatView } from '@/features/cat/cat-view';
 import { haptic } from '@/features/feedback/feedback';
 import { useGameStore } from '@/store/game-store';
 
-import { usePerfOn } from './perf-flags';
 
 // ───────────────────────────────────────────────
 // 고양이 버튼 수치
@@ -49,7 +48,6 @@ type Props = {
 
 export function CatMenu({ hungry, decorating, onDecorate, devOpen = false, onDev }: Props) {
   const cat = useGameStore((s) => s.cat);
-  const perfCatButton = usePerfOn('catButton');
   const bond = bondOf(cat.affection);
   const [open, setOpen] = useState(false);
 
@@ -160,7 +158,7 @@ export function CatMenu({ hungry, decorating, onDecorate, devOpen = false, onDev
           </Svg>
           {/* 둥글게 잘라 그리는 건 안드로이드에서 비싸다: 멈춘 그림으로 그리고 한 장의 텍스처로 둔다 */}
           <View style={[styles.face, { width: inner, height: inner }]} renderToHardwareTextureAndroid>
-            {perfCatButton && <CatView
+            <CatView
               furColor={cat.furColor}
               pattern={cat.pattern}
               patternColor={cat.patternColor}
@@ -169,7 +167,7 @@ export function CatMenu({ hungry, decorating, onDecorate, devOpen = false, onDev
               still
               size={catPx}
               style={{ marginTop: -catPx * faceLift }}
-            />}
+            />
           </View>
           {/* 친밀도 레벨 */}
           <View style={styles.level}>

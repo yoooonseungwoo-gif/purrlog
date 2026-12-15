@@ -37,7 +37,6 @@ import {
   type FaceState,
   type Mood,
 } from './cat-layers';
-import { usePerfOn } from '@/features/room/perf-flags';
 import { TrimmedImage } from '@/features/trimmed-art';
 
 // ───────────────────────────────────────────────
@@ -141,8 +140,8 @@ export function CatView({
   // 깜빡임은 기본 얼굴일 때만 (웃는·슬픈·자는 얼굴은 그대로)
   const canBlink = mood === 'neutral' && !still;
 
-  // 개발용: Dev 패널에서 끄면 숨쉬기·꼬리를 멈춘다 (프레임 비교용)
-  const animOn = usePerfOn('catAnim') && !still;
+  // 멈춘 그림이면 숨쉬기·꼬리를 움직이지 않는다
+  const animOn = !still;
   const breath = useBreathing(animOn);
   const tail = useTailSwing(tailFast, animOn);
   const earLift = useEarTwitch(earTwitchKey);

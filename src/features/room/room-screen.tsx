@@ -27,7 +27,6 @@ import { useGameStore } from '@/store/game-store';
 
 import { CatMenu } from './cat-menu';
 import { FurniturePicker } from './furniture-picker';
-import { PERF_FLAGS, type PerfFlag, usePerfFlags } from './perf-flags';
 import { ImmersiveEdges, SystemBars, useEdgeSwipe, useImmersive } from './immersive';
 import { useRoomSheet } from './room-sheet';
 import {
@@ -337,8 +336,6 @@ export function RoomScreen() {
   // 위에 겹쳐 띄운 이름·포만감 줄의 높이 (방 이름 버튼·말풍선·알림이 그 아래에 온다)
   const [hudHeight, setHudHeight] = useState(0);
   const [devOpen, setDevOpen] = useState(false);
-  const perfOff = usePerfFlags((s) => s.off);
-  const togglePerf = usePerfFlags((s) => s.toggle);
 
   return (
     <View style={styles.screen}>
@@ -534,14 +531,6 @@ export function RoomScreen() {
                 onPress={() => setMood(m.id)}
                 style={[styles.devButton, mood === m.id && styles.devButtonOn]}>
                 <Text style={[styles.devText, mood === m.id && styles.devTextOn]}>{m.label}</Text>
-              </Pressable>
-            ))}
-            {(Object.keys(PERF_FLAGS) as PerfFlag[]).map((f) => (
-              // 끄면 검은 버튼: 그 부분을 그리지 않는다 (UI fps 비교용)
-              <Pressable key={f} onPress={() => togglePerf(f)} style={[styles.devButton, perfOff[f] && styles.devButtonOn]}>
-                <Text style={[styles.devText, perfOff[f] && styles.devTextOn]}>
-                  {perfOff[f] ? `${PERF_FLAGS[f]} 끔` : PERF_FLAGS[f]}
-                </Text>
               </Pressable>
             ))}
             {perchRouteMap.size > 0 && (
