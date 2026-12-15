@@ -1,4 +1,6 @@
+import { Tabs } from 'expo-router/js-tabs';
 import { NativeTabs } from 'expo-router/native-tabs';
+import { Platform, Text } from 'react-native';
 
 import { openRoomSheet } from '@/features/room/room-sheet';
 
@@ -6,6 +8,9 @@ import { useFocusWatcher } from '@/features/focus/use-focus-watcher';
 
 export default function TabLayout() {
   useFocusWatcher();
+
+  // 웹에서는 NativeTabs가 화면 위쪽에 검은 막대로 나오므로, 앱처럼 아래쪽 탭을 쓴다
+  if (Platform.OS === 'web') return <WebTabs />;
 
   return (
     // Study·Meditation 탭은 화면을 바꾸지 않고(disabled) 방에서 시작 시트를 연다
@@ -33,5 +38,34 @@ export default function TabLayout() {
         <NativeTabs.Trigger.Icon sf={{ default: 'bag', selected: 'bag.fill' }} md="shopping_bag" />
       </NativeTabs.Trigger>
     </NativeTabs>
+  );
+}
+
+const WEB_TAB_ICON: Record<string, string> = { index: '🏠', study: '⏱️', meditation: '🧘', shop: '🛍️' };
+
+function WebTabs() {
+  return (
+    <Tabs
+      screenOptions={({ route }) => ({
+        headerShown: false,
+        tabBarActiveTintColor: '#7A4A1E',
+        tabBarIcon: ({ focused }) => (
+          <Text style={{ fontSize: 20, opacity: focused ? 1 : 0.6 }}>{WEB_TAB_ICON[route.name]}</Text>
+        ),
+      })}
+      screenListeners={({ route }) => ({
+        tabPress: (e) => {
+          // Study·Meditation은 화면을 바꾸지 않고 방에서 시작 시트를 연다
+          if (route.name === 'study' || route.name === 'meditation') {
+            e.preventDefault();
+            openRoomSheet(route.name === 'study' ? 'focus' : 'meditate');
+          }
+        },
+      })}>
+      <Tabs.Screen name="index" options={{ title: 'Room' }} />
+      <Tabs.Screen name="study" options={{ title: 'Study' }} />
+      <Tabs.Screen name="meditation" options={{ title: 'Meditation' }} />
+      <Tabs.Screen name="shop" options={{ title: 'Shop' }} />
+    </Tabs>
   );
 }

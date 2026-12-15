@@ -77,6 +77,18 @@ export const FURNITURE: readonly Furniture[] = [
     stretch: true,
     perch: { x: 0.5, y: 0.1 },
   },
+  // 사람이 쓰는 가구. 큰 가구는 자리보다 넓게 (size.w > 1) 그려진다
+  { id: 'bed', name: 'Bed', slot: 'floor', image: require('@/assets/furniture/furniture_bed.png'), placeholderColor: '#9DB4D3', size: { w: 1.8, h: 0.72 } },
+  { id: 'sofa', name: 'Sofa', slot: 'floor', image: require('@/assets/furniture/furniture_sofa.png'), placeholderColor: '#7FA7A0', size: { w: 1.65, h: 0.54 } },
+  { id: 'tv', name: 'TV', slot: 'floor', image: require('@/assets/furniture/furniture_tv.png'), placeholderColor: '#3B3F4A', size: { w: 1, h: 0.59 } },
+  // 공부 책상: 공부할 때 고양이가 여기 앉는다. 그림은 공부 장면(StudyScene)의 책상을 그대로 쓴다. 처음에 하나 준다
+  { id: 'desk', name: 'Desk', slot: 'floor', image: null, placeholderColor: '#C08A5B', size: { w: 1.65, h: 0.97 } },
+  { id: 'bookshelf', name: 'Bookshelf', slot: 'floor', image: require('@/assets/furniture/furniture_bookshelf.png'), placeholderColor: '#B98252', size: { w: 0.76, h: 0.72 } },
+  { id: 'floor_lamp', name: 'Floor Lamp', slot: 'floor', image: require('@/assets/furniture/furniture_floor_lamp.png'), placeholderColor: '#F6C94B', size: { w: 0.47, h: 0.83 } },
+  { id: 'fridge', name: 'Fridge', slot: 'floor', image: require('@/assets/furniture/furniture_fridge.png'), placeholderColor: '#E8EEF2', size: { w: 0.76, h: 0.86 } },
+  { id: 'dining_table', name: 'Dining Table', slot: 'floor', image: require('@/assets/furniture/furniture_dining_table.png'), placeholderColor: '#B98252', size: { w: 1.47, h: 0.62 } },
+  { id: 'wall_clock', name: 'Wall Clock', slot: 'wall', image: require('@/assets/furniture/furniture_wall_clock.png'), placeholderColor: '#FFFDF6', size: { w: 0.6, h: 0.72 } },
+  { id: 'poster', name: 'Poster', slot: 'wall', image: require('@/assets/furniture/furniture_poster.png'), placeholderColor: '#FCEFD8', size: { w: 0.6, h: 0.96 } },
 ];
 
 export const furnitureById = (id: string): Furniture | undefined => FURNITURE.find((f) => f.id === id);

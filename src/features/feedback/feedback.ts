@@ -30,21 +30,51 @@ const MEOWS = [
 /** 설정에서 '소리와 진동'이 켜져 있는지 (이벤트 처리 중에 부른다) */
 export const feedbackOn = () => useGameStore.getState().soundOn;
 
+/**
+ * 웹(브라우저) 진동. Android의 Chrome·삼성 인터넷 등에서만 되고, iPhone Safari는 진동을 지원하지 않는다.
+ * 브라우저는 화면을 한 번이라도 누른 뒤에만 진동을 허락한다.
+ */
+const IS_WEB = Platform.OS === 'web';
+function webVibrate(pattern: number | number[]) {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // 허락되지 않으면 조용히 넘어간다
+    }
+  }
+}
+
+/** 웹에서 쓰는 진동 길이(ms). 앱의 진동 세기와 비슷하게 맞춘 값 */
+const WEB_HAPTIC = {
+  light: 12,
+  soft: 6,
+  select: 8,
+  success: [15, 60, 15],
+} as const;
+
 /** 진동. 설정이 꺼져 있으면 아무것도 하지 않는다 */
 export const haptic = {
   light: () => {
-    if (feedbackOn()) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (!feedbackOn()) return;
+    if (IS_WEB) webVibrate(WEB_HAPTIC.light);
+    else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   },
   /** 아주 약한 진동 (명상 날숨) */
   soft: () => {
-    if (feedbackOn()) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {});
+    if (!feedbackOn()) return;
+    if (IS_WEB) webVibrate(WEB_HAPTIC.soft);
+    else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {});
   },
   select: () => {
-    if (feedbackOn()) Haptics.selectionAsync().catch(() => {});
+    if (!feedbackOn()) return;
+    if (IS_WEB) webVibrate(WEB_HAPTIC.select);
+    else Haptics.selectionAsync().catch(() => {});
   },
   success: () => {
-    if (feedbackOn())
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    if (!feedbackOn()) return;
+    if (IS_WEB) webVibrate([...WEB_HAPTIC.success]);
+    else Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   },
 };
 
@@ -85,6 +115,9 @@ export const PURR_BUZZ = {
   androidOffMs: 64,
   /** iOS: 가장 약한 진동을 이 간격(ms)으로 반복 */
   iosIntervalMs: 90,
+  /** 웹: 떨림(ms)을 이 간격(ms)으로 반복. 브라우저는 너무 짧은 떨림을 무시하기도 해서 앱보다 조금 길게 */
+  webOnMs: 20,
+  webIntervalMs: 90,
 } as const;
 // ───────────────────────────────────────────────
 
@@ -102,12 +135,17 @@ export const purrBuzz = {
         () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {}),
         PURR_BUZZ.iosIntervalMs,
       );
+    } else if (IS_WEB) {
+      // 브라우저 진동에는 '계속 반복'이 없어서 짧은 떨림을 타이머로 이어 준다
+      webVibrate(PURR_BUZZ.webOnMs);
+      purrTimer = setInterval(() => webVibrate(PURR_BUZZ.webOnMs), PURR_BUZZ.webIntervalMs);
     }
   },
   stop: () => {
     if (purrTimer) clearInterval(purrTimer);
     purrTimer = null;
     if (Platform.OS === 'android') Vibration.cancel();
+    else if (IS_WEB) webVibrate(0);
   },
 };
 

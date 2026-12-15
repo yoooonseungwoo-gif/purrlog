@@ -14,7 +14,7 @@ import {
 import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness';
 import { type FocusSession, focusedMinutes } from '@/features/focus/focus-timer';
 import { type FurnitureId, furniturePrice, ownedCount, placedCount } from '@/features/furniture/catalog';
-import type { SlotId } from '@/features/room/room-layout';
+import { isSlotId, ROOM_SLOTS, STARTER_DESK_SLOT, type SlotId } from '@/features/room/room-layout';
 import { en } from '@/i18n/en';
 import { todayKey } from '@/utils/date';
 
@@ -205,8 +205,9 @@ const createInitialData = (): GameData => ({
   treats: ECONOMY.startingTreats,
   earnedToday: 0,
   earnedDate: todayKey(),
-  ownedFurniture: [],
-  placedFurniture: {},
+  // 공부 책상 하나는 처음부터 준다 (침실)
+  ownedFurniture: ['desk'],
+  placedFurniture: { [STARTER_DESK_SLOT]: 'desk' as FurnitureId },
   studySessions: [],
   restSessions: [],
   onboardingSeen: false,
@@ -222,6 +223,26 @@ const createInitialData = (): GameData => ({
   focusResult: null,
   pomodoro: null,
 });
+
+/** 저장 v3까지의 자리 이름 → v4 ('방 id:자리 id') */
+const LEGACY_SLOT_IDS: Record<string, string> = {
+  wall: 'living:wall',
+  window: 'living:window',
+  rug: 'living:rug',
+  floor_left: 'living:floor_left',
+  floor_right: 'living:floor_right',
+  living_shelf_low: 'living:shelf_low',
+  living_shelf_high: 'living:shelf_high',
+  living_shelf_top: 'living:shelf_top',
+  bedroom_wall: 'bedroom:wall',
+  bedroom_floor: 'bedroom:floor',
+  bedroom_shelf_low: 'bedroom:shelf_low',
+  bedroom_shelf_high: 'bedroom:shelf_high',
+  kitchen_window: 'kitchen:window',
+  kitchen_floor: 'kitchen:floor',
+  kitchen_shelf_low: 'kitchen:shelf_low',
+  kitchen_shelf_high: 'kitchen:shelf_high',
+};
 
 export const useGameStore = create<GameState>()(
   persist(
@@ -514,7 +535,7 @@ export const useGameStore = create<GameState>()(
     },
     {
       name: 'purrlog-game',
-      version: 3,
+      version: 5,
       migrate: (persisted, version) => {
         const data = persisted as GameData;
         // v1: 털색이 'orange' 같은 자유 문자열이었음 → 정의된 id로 맞춘다
@@ -524,6 +545,28 @@ export const useGameStore = create<GameState>()(
         }
         // v3: catCreated 추가. 예전 데이터는 고양이를 직접 만든 적이 없으므로 만들기 화면부터 보여준다
         if (version < 3 && data) data.catCreated = false;
+        // v4: 자리 이름을 '방 id:자리 id'로 (방이 늘어나도 겹치지 않게). 모르는 자리는 버린다
+        if (version < 4 && data?.placedFurniture) {
+          const next: Partial<Record<SlotId, FurnitureId>> = {};
+          for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
+            const id = LEGACY_SLOT_IDS[old] ?? old;
+            if (isSlotId(id)) next[id] = item;
+          }
+          data.placedFurniture = next;
+        }
+        // v5: 고정 공부 책상이 Desk 가구가 됐다. 하나도 없으면 하나 주고 침실에 놓는다
+        if (version < 5 && data) {
+          const owned: FurnitureId[] = data.ownedFurniture ?? [];
+          const placed: Partial<Record<SlotId, FurnitureId>> = data.placedFurniture ?? {};
+          if (!owned.includes('desk')) {
+            data.ownedFurniture = [...owned, 'desk'];
+            // 침실 책상 자리가 차 있으면 침실의 다른 빈 바닥 자리, 그것도 없으면 다른 방의 빈 바닥 자리
+            const free = [STARTER_DESK_SLOT, ...(Object.keys(ROOM_SLOTS) as SlotId[])].find(
+              (id) => !placed[id] && ROOM_SLOTS[id].kind === 'floor' && !ROOM_SLOTS[id].flat,
+            );
+            if (free && !Object.values(placed).includes('desk')) data.placedFurniture = { ...placed, [free]: 'desk' };
+          }
+        }
         return data;
       },
       storage: createJSONStorage(() => AsyncStorage),

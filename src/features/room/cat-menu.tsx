@@ -75,10 +75,10 @@ export function CatMenu({ hungry, decorating, onDecorate, devOpen = false, onDev
   };
   const items: Item[] = [
     ...(__DEV__ && onDev ? [{ id: 'dev', icon: '⋯', label: devOpen ? 'Hide dev' : 'Dev', onPress: go(onDev) }] : []),
-    { id: 'options', icon: '⚙️', label: 'Options', onPress: go(() => router.push('/options')) },
-    { id: 'cat', icon: '🐱', label: 'My Cat', onPress: go(() => router.push('/my-cat')) },
-    { id: 'log', icon: '📊', label: 'Activity log', onPress: go(() => router.push('/activity-log')) },
     { id: 'decorate', icon: '🛋️', label: 'Decorate', onPress: go(onDecorate) },
+    { id: 'log', icon: '📊', label: 'Activity log', onPress: go(() => router.push('/activity-log')) },
+    { id: 'cat', icon: '🐱', label: 'My Cat', onPress: go(() => router.push('/my-cat')) },
+    { id: 'options', icon: '⚙️', label: 'Options', onPress: go(() => router.push('/options')) },
   ];
 
   // 꾸미는 중: 얼굴 대신 Done

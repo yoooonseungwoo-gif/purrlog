@@ -15,7 +15,7 @@ export const PATTERNS = {
 export type FurColorId = keyof typeof FUR_COLORS;
 export type PatternId = keyof typeof PATTERNS;
 
-export const DEFAULT_FUR_COLOR: FurColorId = 'ginger';
+export const DEFAULT_FUR_COLOR: FurColorId = 'white';
 export const DEFAULT_PATTERN: PatternId = 'tabby';
 
 export const isFurColorId = (v: unknown): v is FurColorId =>

@@ -92,6 +92,16 @@ export const ECONOMY = {
     big_cat_tower: 400,
     wall_shelf: 120,
     cat_walk: 180,
+    bed: 250,
+    sofa: 220,
+    tv: 180,
+    desk: 150,
+    bookshelf: 140,
+    floor_lamp: 70,
+    fridge: 200,
+    dining_table: 160,
+    wall_clock: 50,
+    poster: 40,
   },
 
   /** 음식 가격 (Treats) */

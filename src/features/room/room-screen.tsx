@@ -494,6 +494,9 @@ function FeedMenu({
 }) {
   return (
     <View style={styles.feedMenu}>
+      <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={styles.feedClose}>
+        <Text style={styles.feedCloseText}>✕</Text>
+      </Pressable>
       {FOODS.map(({ kind, label }) => {
         const price = ECONOMY.foodPrice[kind];
         const full = ECONOMY.food[kind].fullness > 0 && isFull(fullness);
@@ -513,9 +516,6 @@ function FeedMenu({
           </Pressable>
         );
       })}
-      <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={styles.feedClose}>
-        <Text style={styles.feedCloseText}>✕</Text>
-      </Pressable>
     </View>
   );
 }
@@ -523,8 +523,9 @@ function FeedMenu({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   feedMenu: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    minWidth: 120,
     gap: 6,
     padding: 6,
     borderRadius: 16,
@@ -535,7 +536,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 4,
   },
-  feedClose: { paddingHorizontal: 4 },
+  feedClose: { alignSelf: 'flex-end', paddingHorizontal: 4 },
   feedCloseText: { fontSize: 14, color: '#999' },
   area: { flex: 1 },
   hud: { position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 12, gap: 6 },
