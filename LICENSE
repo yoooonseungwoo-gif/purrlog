@@ -1,6 +1,13 @@
 The MIT License (MIT)
 
-Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
+Copyright (c) 2026 Seungwoo Yun
+
+Portions of this project come from the create-expo-app template,
+Copyright (c) 2015-present 650 Industries, Inc. (aka Expo), also under the MIT License.
+
+This license covers the source code only. The artwork in assets/cat, assets/room
+and assets/furniture and the sounds in assets/sound are NOT covered by this license;
+see LICENSE-ART.md.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
