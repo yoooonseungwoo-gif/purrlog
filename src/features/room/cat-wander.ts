@@ -1,19 +1,7 @@
-import { by, CAT_SPOT, ROOM_COUNT } from './room-layout';
+import { CAT_SPOT, depthAt, feetYAt, PERSPECTIVE, ROOM_COUNT } from './room-layout';
 
-// ───────────────────────────────────────────────
-// 원근: 고양이가 가까이 올수록 크게, 발도 아래쪽에 보인다
-// ───────────────────────────────────────────────
-export const PERSPECTIVE = {
-  /** 아주 멀리(크기 0)일 때 발이 닿는 높이 (방 높이 비율). 바닥이 끝나는 벽 근처 */
-  horizonY: by(0.734),
-  /** 크기 1(가운데 자리)일 때 발이 horizonY보다 이만큼 아래 → 발이 CAT_SPOT.y에 온다 */
-  feetPerDepth: CAT_SPOT.y - by(0.734),
-} as const;
-
-/** 크기(깊이) → 발 높이 */
-export const feetYAt = (depth: number) => PERSPECTIVE.horizonY + depth * PERSPECTIVE.feetPerDepth;
-/** 발 높이 → 크기(깊이). 1 = 가운데 자리 크기 */
-export const depthAt = (y: number) => Math.max(0.1, (y - PERSPECTIVE.horizonY) / PERSPECTIVE.feetPerDepth);
+// 원근 계산은 바닥 가구와 같이 쓰므로 room-layout에 있다
+export { depthAt, feetYAt, PERSPECTIVE };
 
 // ───────────────────────────────────────────────
 // Room 고양이 돌아다니기 수치
@@ -32,9 +20,9 @@ export const CAT_WANDER = {
   holdAfterTouchMs: 6000,
   /**
    * 바닥에서 돌아다닐 때: 가로 범위(방 안 좌표)와 크기 범위 (작을수록 멀리, 벽 쪽).
-   * minDepth 0.4: 가장 멀리 갔을 때 고양이 키가 창문 네 칸 중 한 칸 높이(방 높이의 약 15%)쯤
+   * minDepth: 가장 멀리 갔을 때 (PERSPECTIVE.farY, 고양이 키가 침실 창문 1.5개쯤)
    */
-  floor: { minX: 0.2, maxX: 0.8, minDepth: 0.4, maxDepth: 1.3 },
+  floor: { minX: 0.2, maxX: 0.8, minDepth: PERSPECTIVE.farDepth, maxDepth: 1.3 },
   /** 화면 앞으로 다가올 때: 크기가 이만큼 커지고(몸 아래쪽은 방 밖으로 잘린다) 가운데 근처로 온다 */
   closeUp: { minX: 0.4, maxX: 0.6, minDepth: 2.8, maxDepth: 4.4 },
   /** 한 번에 최소 이만큼은 움직인다 (방 너비 대비, 화면 위 거리) */

@@ -38,7 +38,7 @@ import {
   PomodoroResultCard,
   SetupSheet,
 } from './room-activity';
-import { type SlotId } from './room-layout';
+import { foodBowlSpot, occupancy, type SlotId } from './room-layout';
 import { RoomView } from './room-view';
 import { perchRoutes } from './perch-graph';
 import { useCatPerch } from './use-cat-perch';
@@ -86,6 +86,9 @@ export function RoomScreen() {
   const placed = useGameStore((s) => s.placedFurniture);
   const placeFurniture = useGameStore((s) => s.placeFurniture);
   const removeFurniture = useGameStore((s) => s.removeFurniture);
+  const rotateFurniture = useGameStore((s) => s.rotateFurniture);
+  const moveFurniture = useGameStore((s) => s.moveFurniture);
+  const rotations = useGameStore((s) => s.furnitureRotation);
   const treats = useGameStore((s) => s.treats);
   const fullnessAt = useGameStore((s) => s.fullnessAt);
   const feedCat = useGameStore((s) => s.feedCat);
@@ -114,18 +117,21 @@ export function RoomScreen() {
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   const [decorating, setDecorating] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<SlotId | null>(null);
+  /** 옮기려고 고른 가구의 자리 (Move를 누른 뒤 놓을 칸을 고르는 중) */
+  const [moving, setMoving] = useState<SlotId | null>(null);
   const [pickerSlot, setPickerSlot] = useState<SlotId | null>(null);
 
   // 가게의 'Place in room'으로 왔을 때: 그 가구를 놓을 자리를 고르는 중
   const { place } = useLocalSearchParams<{ place?: string }>();
   const pendingItem = furnitureById(place ?? '');
+  const movingItem = moving ? (furnitureById(placed[moving] ?? '') ?? null) : null;
   // 남는 게 있을 때만 (다 놓였으면 가게에서 버튼이 막혀 있다)
   const pending =
     pendingItem && ownedCount(owned, pendingItem.id) > placedCount(placed, pendingItem.id) ? pendingItem : null;
   const clearPending = () => router.setParams({ place: undefined });
 
   // 캣타워·선반: 바닥에서 이어진 곳만 오른다
-  const perchRouteMap = perchRoutes(placed);
+  const perchRouteMap = perchRoutes(placed, rotations);
   const { perch, route: perchRoute, togglePerch } = useCatPerch(perchRouteMap);
   useEffect(() => {
     if (perch) onBehavior('perch');
@@ -139,6 +145,15 @@ export function RoomScreen() {
   };
 
   const onSlotPress = (slot: SlotId) => {
+    // 옮기는 중: 누른 칸으로 옮긴다 (같은 가구를 누르면 그만둔다)
+    if (moving) {
+      const owner = occupancy(placed, rotations).get(slot);
+      const to = owner === moving ? null : moveFurniture(moving, slot);
+      setMoving(null);
+      setSelectedSlot(to);
+      if (to) tap();
+      return;
+    }
     if (pending) {
       place_(slot, pending.id);
       setDecorating(true);
@@ -156,6 +171,7 @@ export function RoomScreen() {
     if (showDecorate) {
       setDecorating(false);
       setSelectedSlot(null);
+      setMoving(null);
       if (pending) clearPending();
     } else {
       setDecorating(true);
@@ -163,8 +179,16 @@ export function RoomScreen() {
     }
   };
 
+  // 밥그릇은 처음엔 없다: 가게에서 사서 방에 놓아야 밥을 줄 수 있다
+  const hasBowl = foodBowlSpot(placed) !== null;
+  /** 밥그릇이 없을 때 포만감을 누르면: 샀으면 놓을 자리 고르기, 안 샀으면 가게로 */
+  const getBowl = () => {
+    if (ownedCount(owned, 'food_bowl') > placedCount(placed, 'food_bowl')) router.setParams({ place: 'food_bowl' });
+    else router.navigate('/shop');
+  };
+
   const feed = (kind: FoodKind) => {
-    if (feeding || !feedCat(kind)) return;
+    if (!hasBowl || feeding || !feedCat(kind)) return;
     setBowlMenu(false);
     haptic.light();
     startFeeding(kind);
@@ -227,6 +251,7 @@ export function RoomScreen() {
     if (inActivity) {
       setDecorating(false);
       setSelectedSlot(null);
+      setMoving(null);
       setBowlMenu(false);
     }
   }
@@ -334,12 +359,25 @@ export function RoomScreen() {
             }
             bowlFocus={bowlFocus}
             decorating={showDecorate}
-            pending={pending}
-            selectedSlot={selectedSlot}
+            pending={pending ?? movingItem}
+            selectedSlot={moving ?? selectedSlot}
             onSlotPress={onSlotPress}
             onRemove={(slot) => {
               removeFurniture(slot);
               setSelectedSlot(null);
+              tap();
+            }}
+            rotations={rotations}
+            onSelectedAction={(slot, action) => {
+              if (action === 'rotate') {
+                const anchor = rotateFurniture(slot);
+                if (anchor) setSelectedSlot(anchor);
+              } else if (action === 'move') {
+                setMoving(slot);
+              } else {
+                removeFurniture(slot);
+                setSelectedSlot(null);
+              }
               tap();
             }}
             atDesk={atDesk}
@@ -361,12 +399,16 @@ export function RoomScreen() {
               style={styles.statusPill}
               onPress={() => {
                 tap();
+                if (!hasBowl) {
+                  getBowl();
+                  return;
+                }
                 setBowlFocus((n) => n + 1);
                 setBowlMenu(true);
               }}
               accessibilityRole="button"
               accessibilityLabel="Feed"
-              accessibilityHint="Goes to the food bowl">
+              accessibilityHint={hasBowl ? 'Goes to the food bowl' : 'Get a food bowl first'}>
               <Text style={styles.name} numberOfLines={1}>
                 {cat.name}
               </Text>
@@ -378,7 +420,11 @@ export function RoomScreen() {
           </View>
           {showDecorate && (
             <Text style={styles.hint}>
-              {pending ? `Pick a spot for ${pending.name}` : 'Tap + to add, tap furniture to remove'}
+              {movingItem
+                ? `Tap a spot to move ${movingItem.name} · tap it again to cancel`
+                : pending
+                  ? `Pick a spot for ${pending.name}`
+                  : 'Tap + to add, tap furniture to edit'}
             </Text>
           )}
         </View>

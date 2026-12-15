@@ -82,6 +82,8 @@ export const ECONOMY = {
 
   /** 가구 가격 (Treats). 키는 src/features/furniture/catalog.ts의 가구 id */
   furniturePrice: {
+    /** 밥그릇: 처음엔 없어서 가게에서 사서 놓아야 밥을 줄 수 있다 */
+    food_bowl: 10,
     cushion: 30,
     plant: 40,
     rug: 60,
@@ -119,6 +121,8 @@ export const ECONOMY = {
     hungryBelow: 30,
     /** 이 값 이상이면 배불러서 Meal을 못 준다 (Treats 낭비 방지) */
     fullAt: 95,
+    /** 처음 시작할 때 포만감: hungryBelow보다 조금 낮아 약간 배고프다 (밥그릇을 사서 밥을 주게) */
+    start: 25,
   },
 
   /** 밥 효과 */

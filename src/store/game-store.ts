@@ -13,8 +13,19 @@ import {
 } from '@/features/cat/appearance';
 import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness';
 import { type FocusSession, focusedMinutes } from '@/features/focus/focus-timer';
-import { type FurnitureId, furniturePrice, ownedCount, placedCount } from '@/features/furniture/catalog';
-import { isSlotId, ROOM_SLOTS, STARTER_DESK_SLOT, type SlotId } from '@/features/room/room-layout';
+import { furnitureById, type FurnitureId, furniturePrice, ownedCount, placedCount } from '@/features/furniture/catalog';
+import {
+  fitAt,
+  footprint,
+  isSlotId,
+  nextRotation,
+  occupancy,
+  ROOM_SLOTS,
+  ROTATIONS,
+  type Rotations,
+  STARTER_DESK_SLOT,
+  type SlotId,
+} from '@/features/room/room-layout';
 import { en } from '@/i18n/en';
 import { todayKey } from '@/utils/date';
 
@@ -89,6 +100,8 @@ type GameData = {
   ownedFurniture: FurnitureId[];
   /** 슬롯 id → 놓인 가구 id */
   placedFurniture: Partial<Record<SlotId, FurnitureId>>;
+  /** 놓인 가구의 방향 (기준 자리별, 없으면 0도) */
+  furnitureRotation: Rotations;
   /** 끝까지 마친 공부 기록 (Activity log에 쓴다) */
   studySessions: StudySession[];
   /** 명상 기록 (모양은 공부 기록과 같다) */
@@ -168,9 +181,22 @@ type GameActions = {
   feedCat: (kind: FoodKind) => boolean;
   /** 가구 사기. 이미 있거나 Treats가 모자라면 false (아무것도 바뀌지 않음) */
   buyFurniture: (id: FurnitureId) => boolean;
-  /** 가구를 슬롯에 놓는다. 다른 슬롯에 있던 같은 가구는 옮겨진다 */
+  /**
+   * 가구를 누른 칸에 놓는다. 두 칸 가구는 왼쪽·안쪽 칸으로 밀어서라도 맞춘다.
+   * 그 칸들에 있던 가구는 빠진다 (가진 것으로 돌아간다)
+   */
   placeFurniture: (slot: SlotId, id: FurnitureId) => void;
   removeFurniture: (slot: SlotId) => void;
+  /**
+   * 바닥 가구를 다음 방향으로 돌린다 (다른 가구와 겹치는 방향은 건너뛴다).
+   * 돌린 뒤의 기준 자리 (두 칸 가구는 바뀔 수 있다). 못 돌리면 null
+   */
+  rotateFurniture: (slot: SlotId) => SlotId | null;
+  /**
+   * 놓인 가구를 방향 그대로 다른 칸으로 옮긴다 (그 방향으로 안 들어가면 들어가는 방향으로).
+   * 옮겨 간 칸에 있던 가구는 빠진다. 옮긴 뒤의 기준 자리, 못 옮기면 null
+   */
+  moveFurniture: (from: SlotId, to: SlotId) => SlotId | null;
   startFocus: (minutes: number, speed: number) => void;
   /** 앱이 백그라운드로 간 시각 기록 (돌아오면 null) */
   setFocusBackgroundAt: (at: number | null) => void;
@@ -199,15 +225,16 @@ const createInitialData = (): GameData => ({
     name: '',
     furColor: DEFAULT_FUR_COLOR,
     pattern: DEFAULT_PATTERN,
-    fullness: 80,
+    fullness: ECONOMY.fullness.start,
     affection: 0,
   },
   treats: ECONOMY.startingTreats,
   earnedToday: 0,
   earnedDate: todayKey(),
-  // 공부 책상 하나는 처음부터 준다 (침실)
+  // 공부 책상 하나는 처음부터 준다 (침실). 밥그릇은 없다: 가게에서 사서 놓는다
   ownedFurniture: ['desk'],
   placedFurniture: { [STARTER_DESK_SLOT]: 'desk' as FurnitureId },
+  furnitureRotation: {},
   studySessions: [],
   restSessions: [],
   onboardingSeen: false,
@@ -223,6 +250,23 @@ const createInitialData = (): GameData => ({
   focusResult: null,
   pomodoro: null,
 });
+
+/** 저장 v5까지의 바닥 자리 → v6 (바닥 3×3 칸). 가장 가까운 칸으로 옮긴다 */
+const FLOOR_SLOT_RENAMES: Record<string, string> = {
+  'bedroom:back': 'bedroom:back_left',
+  'bedroom:back_right': 'bedroom:back_right',
+  'bedroom:floor': 'bedroom:middle_left',
+  'bedroom:floor_right': 'bedroom:middle_right',
+  'bedroom:front': 'bedroom:front_center',
+  'living:back': 'living:back_center',
+  'living:floor_left': 'living:middle_left',
+  'living:floor_right': 'living:middle_right',
+  'living:front': 'living:front_right',
+  'kitchen:back': 'kitchen:back_center',
+  'kitchen:floor_left': 'kitchen:middle_left',
+  'kitchen:floor': 'kitchen:middle_right',
+  'kitchen:front': 'kitchen:front_center',
+};
 
 /** 저장 v3까지의 자리 이름 → v4 ('방 id:자리 id') */
 const LEGACY_SLOT_IDS: Record<string, string> = {
@@ -423,22 +467,80 @@ export const useGameStore = create<GameState>()(
 
       placeFurniture: (slot, id) =>
         set((s) => {
+          const item = furnitureById(id);
           const owned = ownedCount(s.ownedFurniture, id);
-          if (owned === 0) return {};
+          if (!item || owned === 0) return {};
+          const fit = fitAt(slot, item);
+          if (!fit) return {};
+          // 새 가구가 차지할 칸에 있던 가구는 뺀다
+          const occ = occupancy(s.placedFurniture, s.furnitureRotation);
           const next = { ...s.placedFurniture };
-          delete next[slot];
+          const rots = { ...s.furnitureRotation };
+          for (const cell of footprint(fit.anchor, item, fit.rot) ?? [fit.anchor]) {
+            const other = occ.get(cell);
+            if (other) {
+              delete next[other];
+              delete rots[other];
+            }
+          }
           // 남는 게 없으면 놓지 않는다 (다른 자리 것을 빼 오지 않는다)
           if (placedCount(next, id) >= owned) return {};
-          next[slot] = id;
-          return { placedFurniture: next };
+          next[fit.anchor] = id;
+          if (fit.rot) rots[fit.anchor] = fit.rot;
+          else delete rots[fit.anchor];
+          return { placedFurniture: next, furnitureRotation: rots };
         }),
 
       removeFurniture: (slot) =>
         set((s) => {
           const next = { ...s.placedFurniture };
+          const rots = { ...s.furnitureRotation };
           delete next[slot];
-          return { placedFurniture: next };
+          delete rots[slot];
+          return { placedFurniture: next, furnitureRotation: rots };
         }),
+
+      moveFurniture: (from, to) => {
+        const s = get();
+        const id = s.placedFurniture[from];
+        const item = id ? furnitureById(id) : undefined;
+        if (!id || !item) return null;
+        const rot = s.furnitureRotation[from] ?? 0;
+        const next = { ...s.placedFurniture };
+        const rots = { ...s.furnitureRotation };
+        delete next[from];
+        delete rots[from];
+        const fit = fitAt(to, item, [rot, ...ROTATIONS.filter((r) => r !== rot)]);
+        if (!fit) return null;
+        // 옮겨 갈 칸을 차지한 다른 가구는 뺀다
+        const occ = occupancy(next, rots);
+        for (const cell of footprint(fit.anchor, item, fit.rot) ?? [fit.anchor]) {
+          const other = occ.get(cell);
+          if (other) {
+            delete next[other];
+            delete rots[other];
+          }
+        }
+        next[fit.anchor] = id;
+        if (fit.rot) rots[fit.anchor] = fit.rot;
+        set({ placedFurniture: next, furnitureRotation: rots });
+        return fit.anchor;
+      },
+
+      rotateFurniture: (slot) => {
+        const s = get();
+        const id = s.placedFurniture[slot];
+        const turn = id ? nextRotation(slot, s.placedFurniture, s.furnitureRotation) : null;
+        if (!id || !turn) return null;
+        const next = { ...s.placedFurniture };
+        const rots = { ...s.furnitureRotation };
+        delete next[slot];
+        delete rots[slot];
+        next[turn.anchor] = id;
+        if (turn.rot) rots[turn.anchor] = turn.rot;
+        set({ placedFurniture: next, furnitureRotation: rots });
+        return turn.anchor;
+      },
 
       startFocus: (minutes, speed) =>
         set({
@@ -535,7 +637,7 @@ export const useGameStore = create<GameState>()(
     },
     {
       name: 'purrlog-game',
-      version: 5,
+      version: 8,
       migrate: (persisted, version) => {
         const data = persisted as GameData;
         // v1: 털색이 'orange' 같은 자유 문자열이었음 → 정의된 id로 맞춘다
@@ -545,11 +647,14 @@ export const useGameStore = create<GameState>()(
         }
         // v3: catCreated 추가. 예전 데이터는 고양이를 직접 만든 적이 없으므로 만들기 화면부터 보여준다
         if (version < 3 && data) data.catCreated = false;
-        // v4: 자리 이름을 '방 id:자리 id'로 (방이 늘어나도 겹치지 않게). 모르는 자리는 버린다
-        if (version < 4 && data?.placedFurniture) {
+        // v4: 자리 이름을 '방 id:자리 id'로 (방이 늘어나도 겹치지 않게)
+        // v6: 바닥 자리를 3×3 칸으로 (가장 가까운 칸으로 옮긴다). 모르는 자리는 버린다.
+        // v5(책상 주기)보다 먼저 해야 새 자리 이름으로 빈 칸을 찾는다
+        if (version < 6 && data?.placedFurniture) {
           const next: Partial<Record<SlotId, FurnitureId>> = {};
           for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
-            const id = LEGACY_SLOT_IDS[old] ?? old;
+            const v4 = version < 4 ? (LEGACY_SLOT_IDS[old] ?? old) : old;
+            const id = FLOOR_SLOT_RENAMES[v4] ?? v4;
             if (isSlotId(id)) next[id] = item;
           }
           data.placedFurniture = next;
@@ -566,6 +671,43 @@ export const useGameStore = create<GameState>()(
             );
             if (free && !Object.values(placed).includes('desk')) data.placedFurniture = { ...placed, [free]: 'desk' };
           }
+        }
+        // v7: 밥그릇이 고정 그림에서 가구가 됐다. 예전 사용자에게는 하나 주고 예전 자리 근처(거실 앞 왼쪽)에 놓는다
+        if (version < 7 && data) {
+          const owned: FurnitureId[] = data.ownedFurniture ?? [];
+          const placed: Partial<Record<SlotId, FurnitureId>> = data.placedFurniture ?? {};
+          if (!owned.includes('food_bowl')) {
+            data.ownedFurniture = [...owned, 'food_bowl'];
+            const free = (['living:front_left', ...(Object.keys(ROOM_SLOTS) as SlotId[])] as SlotId[]).find(
+              (id) => isSlotId(id) && !placed[id] && ROOM_SLOTS[id].kind === 'floor' && !ROOM_SLOTS[id].flat,
+            );
+            if (free) data.placedFurniture = { ...placed, [free]: 'food_bowl' };
+          }
+        }
+        // v8: 큰 가구(침대·책상·소파·식탁)가 두 칸을 차지한다. 들어갈 자리로 옮기고, 자리가 없으면 뺀다
+        if (version < 8 && data?.placedFurniture) {
+          const placed: Partial<Record<SlotId, FurnitureId>> = { ...data.placedFurniture };
+          data.furnitureRotation = {};
+          for (const [anchor, id] of Object.entries(placed) as [SlotId, FurnitureId][]) {
+            const item = furnitureById(id);
+            if (!item || (item.cells ?? 1) === 1) continue;
+            delete placed[anchor];
+            const occ = occupancy(placed, {});
+            const free = (cell: SlotId) => !occ.has(cell);
+            const room = anchor.split(':')[0];
+            const fit =
+              fitAt(anchor, item, [0, 90], free) ??
+              (Object.keys(ROOM_SLOTS) as SlotId[])
+                .filter((cell) => cell.startsWith(`${room}:`))
+                .map((cell) => fitAt(cell, item, [0], free))
+                .find((f) => f !== null) ??
+              null;
+            if (fit) {
+              placed[fit.anchor] = id;
+              if (fit.rot) data.furnitureRotation[fit.anchor] = fit.rot;
+            }
+          }
+          data.placedFurniture = placed;
         }
         return data;
       },
@@ -586,6 +728,8 @@ export const useGameStore = create<GameState>()(
         buyFurniture,
         placeFurniture,
         removeFurniture,
+        rotateFurniture,
+        moveFurniture,
         startFocus,
         setFocusBackgroundAt,
         endFocus,
