@@ -13,10 +13,20 @@ import {
 import { useGameStore } from '@/store/game-store';
 
 import {
+  BODY_TYPES,
+  type BodyTypeId,
   CAT_NAME_MAX_LENGTH,
+  DEFAULT_BODY_TYPE,
+  DEFAULT_PATTERN,
+  DEFAULT_PATTERN_COLOR,
   FUR_COLORS,
+  isBodyTypeId,
+  isPatternColorId,
+  isPatternId,
   type FurColorId,
   isValidCatName,
+  PATTERN_COLORS,
+  type PatternColorId,
   PATTERNS,
   type PatternId,
 } from './appearance';
@@ -31,6 +41,8 @@ type Props = {
 
 const furIds = Object.keys(FUR_COLORS) as FurColorId[];
 const patternIds = Object.keys(PATTERNS) as PatternId[];
+const patternColorIds = Object.keys(PATTERN_COLORS) as PatternColorId[];
+const bodyTypeIds = Object.keys(BODY_TYPES) as BodyTypeId[];
 
 /** 털색·무늬·이름을 고르는 화면. 고를 때마다 미리보기가 바뀌고, 버튼을 눌러야 저장된다 */
 export function CatCreator({ footer, onSaved }: Props) {
@@ -38,14 +50,18 @@ export function CatCreator({ footer, onSaved }: Props) {
   const saveCatLook = useGameStore((s) => s.saveCatLook);
 
   const [furColor, setFurColor] = useState<FurColorId>(saved.furColor);
-  const [pattern, setPattern] = useState<PatternId>(saved.pattern);
+  const [pattern, setPattern] = useState<PatternId>(isPatternId(saved.pattern) ? saved.pattern : DEFAULT_PATTERN);
+  const [patternColor, setPatternColor] = useState<PatternColorId>(
+    isPatternColorId(saved.patternColor) ? saved.patternColor : DEFAULT_PATTERN_COLOR,
+  );
+  const [bodyType, setBodyType] = useState<BodyTypeId>(isBodyTypeId(saved.bodyType) ? saved.bodyType : DEFAULT_BODY_TYPE);
   const [name, setName] = useState(saved.name);
 
   const canSave = isValidCatName(name);
 
   const save = () => {
     if (!canSave) return;
-    saveCatLook({ name: name.trim(), furColor, pattern });
+    saveCatLook({ name: name.trim(), furColor, pattern, patternColor, bodyType });
     onSaved?.();
   };
 
@@ -55,7 +71,24 @@ export function CatCreator({ footer, onSaved }: Props) {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.preview}>
-          <CatView furColor={furColor} pattern={pattern} size={220} />
+          <CatView furColor={furColor} pattern={pattern} patternColor={patternColor} bodyType={bodyType} size={220} />
+        </View>
+
+        <Text style={styles.label}>Body</Text>
+        <View style={styles.row}>
+          {bodyTypeIds.map((id) => {
+            const selected = id === bodyType;
+            return (
+              <Pressable
+                key={id}
+                onPress={() => setBodyType(id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                style={({ pressed }) => [styles.chip, selected && styles.chipSelected, pressed && styles.pressed]}>
+                <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{BODY_TYPES[id].label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         <Text style={styles.label}>Fur</Text>
@@ -106,6 +139,37 @@ export function CatCreator({ footer, onSaved }: Props) {
             );
           })}
         </View>
+
+        {/* 무늬가 있을 때만: 무늬 색 */}
+        {pattern !== 'solid' && (
+          <>
+            <Text style={styles.label}>Pattern color</Text>
+            <View style={styles.row}>
+              {patternColorIds.map((id) => {
+                const selected = id === patternColor;
+                return (
+                  <Pressable
+                    key={id}
+                    onPress={() => setPatternColor(id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={({ pressed }) => [styles.option, pressed && styles.pressed]}>
+                    <View
+                      style={[
+                        styles.swatch,
+                        { backgroundColor: PATTERN_COLORS[id].color },
+                        selected && styles.swatchSelected,
+                      ]}
+                    />
+                    <Text style={[styles.optionText, selected && styles.optionTextSelected]}>
+                      {PATTERN_COLORS[id].label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        )}
 
         <Text style={styles.label}>Name</Text>
         <TextInput

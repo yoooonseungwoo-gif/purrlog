@@ -53,13 +53,15 @@ const SCENE_LAYERS: readonly {
 type Props = {
   furColor: string;
   pattern: string;
+  patternColor?: string;
+  bodyType?: string;
   mood?: Mood;
   size?: number;
   /** false면 고양이 없이 책상·스탠드·책만 (방에 놓인 빈 책상) */
   showCat?: boolean;
 };
 
-export function StudyScene({ furColor, pattern, mood = 'neutral', size = 260, showCat = true }: Props) {
+export function StudyScene({ furColor, pattern, patternColor, bodyType, mood = 'neutral', size = 260, showCat = true }: Props) {
   const fur = FUR_COLORS[isFurColorId(furColor) ? furColor : DEFAULT_FUR_COLOR].color;
 
   const renderLayers = (place: 'behind' | 'front') =>
@@ -85,7 +87,7 @@ export function StudyScene({ furColor, pattern, mood = 'neutral', size = 260, sh
   return (
     <View style={{ width: size, height: size }}>
       {renderLayers('behind')}
-      {showCat && <CatView furColor={furColor} pattern={pattern} mood={mood} size={size} />}
+      {showCat && <CatView furColor={furColor} pattern={pattern} patternColor={patternColor} bodyType={bodyType} mood={mood} size={size} />}
       {renderLayers('front')}
     </View>
   );

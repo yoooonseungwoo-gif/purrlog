@@ -2,14 +2,14 @@
  * 바닥 가구 옆모습(90도 돌렸을 때) 그림을 SVG로 그려 PNG로 뽑는다.
  * 앞모습 PNG와 같은 캔버스 크기에 가운데 맞춰 그린다 (방에서 같은 상자에 넣어 그리므로).
  * 실행: node scripts/draw-furniture-sides.mjs  (Chrome 필요, 경로는 CHROME 환경 변수로 바꿀 수 있다)
- * 손으로 그린 그림이 생기면 assets/furniture/furniture_<id>_side.png를 덮어쓰면 된다.
+ * 손으로 그린 그림이 생기면 assets/furniture/full/furniture_<id>_side.png를 덮어쓰고 node scripts/trim-art.mjs 를 실행한다.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const OUT = process.argv[2] ?? path.resolve(import.meta.dirname, '../assets/furniture');
+const OUT = process.argv[2] ?? path.resolve(import.meta.dirname, '../assets/furniture/full');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'furniture-sides-'));
 const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const L = '#3B2A22';

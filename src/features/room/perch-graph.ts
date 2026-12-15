@@ -5,7 +5,7 @@
 import { furnitureById } from '@/features/furniture/catalog';
 
 import type { Point } from './cat-wander';
-import { CAT_SPOT, perchPoint, ROOM_ASPECT, type Rotations, type SlotId, SLOT_DRAW_ORDER } from './room-layout';
+import { byPlacement, CAT_SPOT, perchPoint, type Placed, ROOM_ASPECT, type Rotations, type SlotId, SLOT_DRAW_ORDER } from './room-layout';
 
 // ───────────────────────────────────────────────
 // 고양이 점프 수치 (방 너비 대비 길이)
@@ -20,7 +20,6 @@ export const CAT_JUMP = {
 } as const;
 // ───────────────────────────────────────────────
 
-type Placed = Partial<Record<SlotId, string>>;
 
 type Node = { slot: SlotId; p: Point; tower: boolean };
 
@@ -44,7 +43,8 @@ const fromFloor = (n: Node) => n.tower || upOf(CAT_SPOT.y - n.p.y) <= CAT_JUMP.f
  * 오를 수 있는 곳마다 바닥에서 거기까지 밟고 가는 발판 (고양이 발 위치, 긴 방 좌표).
  * 길이 없는 선반은 빠진다
  */
-export function perchRoutes(placed: Placed, rotations: Rotations = {}): Map<SlotId, Point[]> {
+export const perchRoutes = byPlacement(computePerchRoutes);
+function computePerchRoutes(placed: Placed, rotations: Rotations): Map<SlotId, Point[]> {
   const nodes = nodesOf(placed, rotations);
   const routes = new Map<SlotId, Point[]>();
   // 바닥에서 가까운 발판부터 넓혀 간다 (가장 적게 뛰는 길)
@@ -65,7 +65,8 @@ export function perchRoutes(placed: Placed, rotations: Rotations = {}): Map<Slot
 }
 
 /** 올라앉을 수 있는 가구가 놓였는데 길이 없는 자리 (꾸미기에서 "닿을 수 없어요"로 보여 준다) */
-export function unreachableSlots(placed: Placed, rotations: Rotations = {}): SlotId[] {
+export const unreachableSlots = byPlacement(computeUnreachable);
+function computeUnreachable(placed: Placed, rotations: Rotations): SlotId[] {
   const routes = perchRoutes(placed, rotations);
   return nodesOf(placed, rotations)
     .filter((n) => !routes.has(n.slot))

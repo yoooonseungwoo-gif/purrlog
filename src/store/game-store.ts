@@ -4,11 +4,17 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { ECONOMY, meditationReward, studyReward } from '@/config/economy';
 import {
+  type BodyTypeId,
+  DEFAULT_BODY_TYPE,
   DEFAULT_FUR_COLOR,
   DEFAULT_PATTERN,
+  DEFAULT_PATTERN_COLOR,
   type FurColorId,
+  isBodyTypeId,
   isFurColorId,
+  isPatternColorId,
   isPatternId,
+  type PatternColorId,
   type PatternId,
 } from '@/features/cat/appearance';
 import { currentFullness, type FoodKind, isFull } from '@/features/food/fullness';
@@ -16,10 +22,12 @@ import { type FocusSession, focusedMinutes } from '@/features/focus/focus-timer'
 import { furnitureById, type FurnitureId, furniturePrice, ownedCount, placedCount } from '@/features/furniture/catalog';
 import {
   fitAt,
+  fitsSlot,
   footprint,
   isSlotId,
   nextRotation,
   occupancy,
+  ROOM_ASPECT,
   ROOM_SLOTS,
   type Rotation,
   ROTATIONS,
@@ -34,6 +42,10 @@ export type Cat = {
   name: string;
   furColor: FurColorId;
   pattern: PatternId;
+  /** 무늬 색 */
+  patternColor: PatternColorId;
+  /** 몸집 (보통·통통) */
+  bodyType: BodyTypeId;
   /** 0~100 */
   fullness: number;
   affection: number;
@@ -212,7 +224,7 @@ type GameActions = {
   finishPomodoro: () => void;
   /** 결과를 확인하고 닫는다 */
   clearPomodoro: () => void;
-  saveCatLook: (look: Pick<Cat, 'name' | 'furColor' | 'pattern'>) => void;
+  saveCatLook: (look: Pick<Cat, 'name' | 'furColor' | 'pattern' | 'patternColor' | 'bodyType'>) => void;
   resetData: () => void;
 };
 
@@ -226,6 +238,8 @@ const createInitialData = (): GameData => ({
     name: '',
     furColor: DEFAULT_FUR_COLOR,
     pattern: DEFAULT_PATTERN,
+    patternColor: DEFAULT_PATTERN_COLOR,
+    bodyType: DEFAULT_BODY_TYPE,
     fullness: ECONOMY.fullness.start,
     affection: 0,
   },
@@ -269,13 +283,64 @@ const FLOOR_SLOT_RENAMES: Record<string, string> = {
   'kitchen:front': 'kitchen:front_center',
 };
 
-/** 저장 v6~v8의 바닥 3×3 칸 이름 → v9 (바닥 5×5 칸). 줄은 0·2·4, 칸은 0·2·4로 */
-function grid3to5(id: string): string {
+/**
+ * 예전 바닥 칸 이름 → 지금 바닥 4×4 칸 (v12).
+ * v6~v8의 3×3 이름(back_left 등)은 줄·칸 0·1·3으로, v9~v11의 5×5 칸(r0~r4, c0~c4)은 0·1·2·2·3으로.
+ * 겹치거나 큰 가구가 안 들어가면 아래에서 다시 맞춘다
+ */
+const GRID5_TO_4 = [0, 1, 2, 2, 3];
+function toGrid4(id: string, from5: boolean): string {
   const m = /^(\w+):(back|middle|front)_(left|center|right)$/.exec(id);
-  if (!m) return id;
-  const row = { back: 0, middle: 2, front: 4 }[m[2] as 'back' | 'middle' | 'front'];
-  const col = { left: 0, center: 2, right: 4 }[m[3] as 'left' | 'center' | 'right'];
-  return `${m[1]}:r${row}_c${col}`;
+  if (m) {
+    const row = { back: 0, middle: 1, front: 3 }[m[2] as 'back' | 'middle' | 'front'];
+    const col = { left: 0, center: 1, right: 3 }[m[3] as 'left' | 'center' | 'right'];
+    return `${m[1]}:r${row}_c${col}`;
+  }
+  const g = /^(\w+):r(\d)_c(\d)$/.exec(id);
+  if (g && from5) return `${g[1]}:r${GRID5_TO_4[+g[2]] ?? 3}_c${GRID5_TO_4[+g[3]] ?? 3}`;
+  return id;
+}
+
+/**
+ * 저장 v9까지의 벽·선반 자리 → v10 (벽 3×6 칸). 예전 자리의 가운데 (방 안 x, 아래쪽 방 기준 y).
+ * 가장 가까운 빈 벽 칸으로 옮긴다. 창가 자리(window)는 없어져서 거기 있던 화분은 보관함으로 돌아간다
+ */
+const OLD_WALL_SPOTS: Record<string, { x: number; y: number }> = {
+  'bedroom:wall': { x: 0.75, y: 0.391 },
+  'bedroom:wall_high': { x: 0.8, y: 0.108 },
+  'bedroom:wall_top': { x: 0.2, y: -0.222 },
+  'bedroom:shelf_low': { x: 0.12, y: 0.305 },
+  'bedroom:shelf_high': { x: 0.45, y: 0.053 },
+  'living:wall': { x: 0.25, y: 0.375 },
+  'living:wall_high': { x: 0.17, y: 0.108 },
+  'living:wall_top': { x: 0.8, y: -0.222 },
+  'living:shelf_low': { x: 0.5, y: 0.305 },
+  'living:shelf_high': { x: 0.74, y: 0.053 },
+  'living:shelf_top': { x: 0.4, y: -0.145 },
+  'kitchen:wall': { x: 0.82, y: 0.378 },
+  'kitchen:wall_high': { x: 0.75, y: 0.028 },
+  'kitchen:shelf_low': { x: 0.55, y: 0.305 },
+  'kitchen:shelf_high': { x: 0.3, y: 0.053 },
+};
+
+/** 예전 벽 자리에서 가장 가까운 빈 벽 칸 (같은 방). 거리는 방 너비 단위 */
+function nearestWallCell(old: string, taken: (id: SlotId) => boolean): SlotId | null {
+  const spot = OLD_WALL_SPOTS[old];
+  if (!spot) return null;
+  const room = old.split(':')[0];
+  const y = (0.5 + spot.y) / 1.5;
+  let best: SlotId | null = null;
+  let bestD = Infinity;
+  for (const id of Object.keys(ROOM_SLOTS) as SlotId[]) {
+    const s = ROOM_SLOTS[id];
+    if (s.room !== room || s.kind !== 'wall' || taken(id)) continue;
+    const d = Math.hypot(s.x + s.w / 2 - spot.x, (s.y + s.h / 2 - y) * ROOM_ASPECT);
+    if (d < bestD) {
+      bestD = d;
+      best = id;
+    }
+  }
+  return best;
 }
 
 /** 저장 v3까지의 자리 이름 → v4 ('방 id:자리 id') */
@@ -647,7 +712,7 @@ export const useGameStore = create<GameState>()(
     },
     {
       name: 'purrlog-game',
-      version: 9,
+      version: 13,
       migrate: (persisted, version) => {
         const data = persisted as GameData;
         // v1: 털색이 'orange' 같은 자유 문자열이었음 → 정의된 id로 맞춘다
@@ -655,6 +720,13 @@ export const useGameStore = create<GameState>()(
           if (!isFurColorId(data.cat.furColor)) data.cat.furColor = DEFAULT_FUR_COLOR;
           if (!isPatternId(data.cat.pattern)) data.cat.pattern = DEFAULT_PATTERN;
         }
+        // v13: 무늬가 solid / stripes로 바뀌고 무늬 색이 생겼다. 예전 'tabby'는 그림이 없어 무늬 없이 보였으므로 solid
+        if (version < 13 && data?.cat) {
+          if (!isPatternId(data.cat.pattern)) data.cat.pattern = DEFAULT_PATTERN;
+          if (!isPatternColorId(data.cat.patternColor)) data.cat.patternColor = DEFAULT_PATTERN_COLOR;
+        }
+        // v11: 몸집 추가. 예전 고양이는 보통 몸집
+        if (version < 11 && data?.cat && !isBodyTypeId(data.cat.bodyType)) data.cat.bodyType = DEFAULT_BODY_TYPE;
         // v3: catCreated 추가. 예전 데이터는 고양이를 직접 만든 적이 없으므로 만들기 화면부터 보여준다
         if (version < 3 && data) data.catCreated = false;
         // v4: 자리 이름을 '방 id:자리 id'로 (방이 늘어나도 겹치지 않게)
@@ -664,17 +736,26 @@ export const useGameStore = create<GameState>()(
           const next: Partial<Record<SlotId, FurnitureId>> = {};
           for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
             const v4 = version < 4 ? (LEGACY_SLOT_IDS[old] ?? old) : old;
-            const id = grid3to5(FLOOR_SLOT_RENAMES[v4] ?? v4);
+            const id = toGrid4(FLOOR_SLOT_RENAMES[v4] ?? v4, false);
             if (isSlotId(id)) next[id] = item;
+            else {
+              const cell = nearestWallCell(v4, (c) => !!next[c]);
+              if (cell) next[cell] = item;
+            }
           }
           data.placedFurniture = next;
-        } else if (version < 9 && data?.placedFurniture) {
-          // v9: 바닥 3×3 칸 이름 → 5×5 칸 (아래에서 큰 가구 자리를 다시 맞춘다)
+        } else if (version < 10 && data?.placedFurniture) {
+          // v9: 바닥 3×3 칸 이름 → 5×5 칸 (아래에서 큰 가구 자리를 다시 맞춘다). v10: 벽 자리 → 벽 칸
           const next: Partial<Record<SlotId, FurnitureId>> = {};
           const rots: Rotations = {};
           for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
-            const id = grid3to5(old);
-            if (!isSlotId(id)) continue;
+            const id = toGrid4(old, version >= 9);
+            if (!isSlotId(id)) {
+              // v10: 예전 벽·선반 자리 → 가장 가까운 벽 칸
+              const cell = nearestWallCell(old, (c) => !!next[c]);
+              if (cell) next[cell] = item;
+              continue;
+            }
             next[id] = item;
             const rot = (data.furnitureRotation as Record<string, Rotation> | undefined)?.[old];
             if (rot) rots[id] = rot;
@@ -701,14 +782,44 @@ export const useGameStore = create<GameState>()(
           const placed: Partial<Record<SlotId, FurnitureId>> = data.placedFurniture ?? {};
           if (!owned.includes('food_bowl')) {
             data.ownedFurniture = [...owned, 'food_bowl'];
-            const free = (['living:r4_c0', ...(Object.keys(ROOM_SLOTS) as SlotId[])] as SlotId[]).find(
+            const free = (['living:r3_c0', ...(Object.keys(ROOM_SLOTS) as SlotId[])] as SlotId[]).find(
               (id) => isSlotId(id) && !placed[id] && ROOM_SLOTS[id].kind === 'floor' && !ROOM_SLOTS[id].flat,
             );
             if (free) data.placedFurniture = { ...placed, [free]: 'food_bowl' };
           }
         }
-        // v8·v9: 큰 가구(침대·책상·소파·식탁)가 여러 칸을 차지한다. 방향을 지키며 들어갈 자리로 옮기고, 자리가 없으면 뺀다
-        if (version < 9 && data?.placedFurniture) {
+        // v10·v11 → v12: 바닥 5×5 칸 → 4×4 칸
+        if (version >= 10 && version < 12 && data?.placedFurniture) {
+          const next: Partial<Record<SlotId, FurnitureId>> = {};
+          const rots: Rotations = {};
+          const oldRots = (data.furnitureRotation ?? {}) as Record<string, Rotation>;
+          // 겹친 칸은 일단 보관함으로 (아래에서 빈 칸을 찾아 다시 놓는다)
+          const bumped: [SlotId, FurnitureId, Rotation][] = [];
+          for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
+            const id = toGrid4(old, true);
+            if (!isSlotId(id)) continue;
+            if (next[id]) bumped.push([id, item, oldRots[old] ?? 0]);
+            else {
+              next[id] = item;
+              if (oldRots[old]) rots[id] = oldRots[old];
+            }
+          }
+          for (const [near, item, rot] of bumped) {
+            const room = near.split(':')[0];
+            const spot = (Object.keys(ROOM_SLOTS) as SlotId[]).find(
+              (c) => c.startsWith(`${room}:`) && !occupancy(next, rots).has(c) && fitsSlot(furnitureById(item)!, ROOM_SLOTS[c]),
+            );
+            if (spot) {
+              next[spot] = item;
+              if (rot) rots[spot] = rot;
+            }
+          }
+          data.placedFurniture = next;
+          data.furnitureRotation = rots;
+        }
+        // v8·v9·v12: 큰 가구(침대·책상·소파·식탁)가 여러 칸을 차지한다. 방향을 지키며 들어갈 자리로 옮기고, 자리가 없으면 뺀다
+        // (칸 수가 바뀌면 다른 가구와 겹치거나 방 밖으로 나갈 수 있어서 다시 맞춘다)
+        if (version < 12 && data?.placedFurniture) {
           const placed: Partial<Record<SlotId, FurnitureId>> = { ...data.placedFurniture };
           const rots: Rotations = { ...(version < 8 ? {} : (data.furnitureRotation ?? {})) };
           for (const [anchor, id] of Object.entries(placed) as [SlotId, FurnitureId][]) {

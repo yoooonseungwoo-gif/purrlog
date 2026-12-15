@@ -10,6 +10,8 @@
  */
 import type { ImageSource } from 'expo-image';
 
+import { art, type TrimmedArt } from '@/features/trimmed-art';
+
 import { furnitureById, type Furniture, type FurnitureId, type SlotKind } from '@/features/furniture/catalog';
 
 type Img = ImageSource | number | null;
@@ -96,19 +98,10 @@ type SlotDef = {
 };
 
 /**
- * 높은 선반 자리. cx: 가운데 x, perchY: 고양이 발이 닿는 선반 윗면 높이 (아래쪽 방 기준, 음수 = 높은 벽).
- * 상자는 선반 위 고양이가 앉는 공간까지 포함한다 (누르기 쉽게). 선반 판은 상자 아래쪽에 그려진다.
+ * 벽 칸에 놓인 선반의 상자: 선반 위 고양이가 앉는 공간(above)과 판 아래(below). 칸 아래쪽에 붙는다.
  * 아래에서부터 이어져야 고양이가 올라간다 (캣타워 → 낮은 선반 → 높은 선반 …)
  */
 const SHELF_BOX = { above: 0.075, below: 0.025 };
-const shelf = (label: string, cx: number, perchY: number, w: number): SlotDef => ({
-  label,
-  kind: 'shelf',
-  x: cx - w / 2,
-  y: perchY - SHELF_BOX.above,
-  w,
-  h: SHELF_BOX.above + SHELF_BOX.below,
-});
 
 /** 바닥이 시작되는 높이 (아래쪽 방 기준). 벽과 바닥의 경계 */
 const FLOOR_TOP_BASE = 0.703;
@@ -120,15 +113,15 @@ const FLOOR_TOP_BASE = 0.703;
 const FLOOR_BOX = { w: 0.34, h: 0.359 };
 
 /**
- * 바닥 5×5 칸: 줄 r0(벽 쪽) ~ r4(화면 쪽) × 칸 c0(왼쪽) ~ c4(오른쪽).
- * 자리 id는 'r<줄>_c<칸>' (예: r0_c2 = 벽 쪽 가운데). 세 방 모두 같은 칸을 쓴다.
+ * 바닥 4×4 칸: 줄 r0(벽 쪽) ~ r3(화면 쪽) × 칸 c0(왼쪽) ~ c3(오른쪽).
+ * 자리 id는 'r<줄>_c<칸>' (예: r0_c1 = 벽 쪽 왼쪽에서 둘째 칸). 세 방 모두 같은 칸을 쓴다.
  * 꾸미기 때는 바닥에 눕힌 타일로 보인다: 안쪽일수록 좁아지는 사다리꼴 격자 (원근)
  */
 export const FLOOR_GRID = {
-  rows: 5,
-  cols: 5,
+  rows: 4,
+  cols: 4,
   /** 줄 높이 비율 (벽 쪽 → 화면 쪽). 가까울수록 두껍게 (원근) */
-  rowWeights: [0.8, 0.9, 1, 1.1, 1.2],
+  rowWeights: [0.85, 0.95, 1.05, 1.15],
   /** 격자 절반 너비 (방 너비 대비): 맨 안쪽 → 맨 앞 */
   halfTop: 0.42,
   halfBottom: 0.5,
@@ -203,19 +196,37 @@ const floorGrid = (room: string): Record<string, SlotDef> => {
   }
   return out;
 };
-/** 러그 버튼 자리: 앞에서 둘째 줄 경계와 가운데 오른쪽 칸 경계가 만나는 곳 */
-const RUG_HANDLE = { x: 0.5 + colEdge(3) * tileHalfAt(ROW_EDGES[4]), y: ROW_EDGES[4] };
+/** 러그 버튼 자리: 맨 앞줄 위 경계와 오른쪽 두 칸 사이 경계가 만나는 곳 */
+const RUG_HANDLE = { x: 0.5 + colEdge(3) * tileHalfAt(ROW_EDGES[3]), y: ROW_EDGES[3] };
 
-/** 벽에 거는 자리. cx: 가운데 x, top: 위쪽 높이 (아래쪽 방 기준, 음수 = 높은 벽) */
-const WALL_BOX = { w: 0.3, h: 0.156 };
-const wallHang = (label: string, cx: number, top: number): SlotDef => ({
-  label,
-  kind: 'wall',
-  x: cx - WALL_BOX.w / 2,
-  y: top,
-  w: WALL_BOX.w,
-  h: WALL_BOX.h,
-});
+/**
+ * 벽 칸: 방마다 가로 3칸 × 세로 6줄. 자리 id는 'w<줄>_c<칸>' (w0 = 맨 위).
+ * 액자·시계·포스터·창문 같은 벽 가구와 선반(고양이가 올라앉는다)을 아무 칸에나 놓는다.
+ * 상자는 칸 가운데 아래쪽에 붙고, 칸끼리 겹치지 않는다
+ */
+export const WALL_GRID = {
+  rows: 6,
+  cols: 3,
+  /** 맨 위 줄 위쪽과 맨 아래 줄 아래쪽 높이 (아래쪽 방 기준, 음수 = 높은 벽) */
+  top: -0.44,
+  bottom: 0.69,
+  /** 칸 안 상자 크기 (방 너비 / 아래쪽 방 높이 대비) */
+  box: { w: 0.3, h: 0.156 },
+} as const;
+const wallGrid = (room: string): Record<string, SlotDef> => {
+  const out: Record<string, SlotDef> = {};
+  const rowH = (WALL_GRID.bottom - WALL_GRID.top) / WALL_GRID.rows;
+  const { w, h } = WALL_GRID.box;
+  for (let r = 0; r < WALL_GRID.rows; r++) {
+    // 상자 아래쪽을 칸 아래쪽에서 칸 높이의 1/12만큼 띄운다
+    const bottom = WALL_GRID.top + rowH * (r + 1) - rowH / 12;
+    for (let c = 0; c < WALL_GRID.cols; c++) {
+      const cx = (c + 0.5) / WALL_GRID.cols;
+      out[`w${r}_c${c}`] = { label: `${room} wall row ${r + 1} spot ${c + 1}`, kind: 'wall', x: cx - w / 2, y: bottom - h, w, h };
+    }
+  }
+  return out;
+};
 
 /** 방을 여는 조건. 지금은 모든 방이 처음부터 열려 있다 (나중에 친밀도·Treats로 여는 방에 쓴다) */
 export type RoomUnlock = { kind: 'start' } | { kind: 'bond'; level: number } | { kind: 'treats'; price: number };
@@ -230,13 +241,13 @@ export type RoomInfo = {
   /**
    * 그림 (방 한 칸 전체 크기 캔버스 1000×2400, 위쪽 1/3이 높은 벽).
    * wall: 벽 (창문 유리 부분은 투명하게 → 뒤로 하늘이 보인다, 바닥 부분도 투명), floor: 바닥 (벽 부분은 투명).
-   * 파일 이름: assets/room/room_<방 id>_wall.png, room_<방 id>_floor.png
+   * 파일 이름: assets/room/full/room_<방 id>_wall.png, room_<방 id>_floor.png (scripts/trim-art.mjs로 빈 곳을 잘라 쓴다)
    */
-  images: { wall: Img; floor: Img };
+  images: { wall: TrimmedArt | null; floor: TrimmedArt | null };
   /** 그림이 없을 때 임시 색 */
   wallColor: string;
   floorColor: string;
-  /** 창문 (방 안 좌표, 아래쪽 방 기준 높이). 그림이 없을 때 임시 창문을 그린다 */
+  /** 벽 그림이 없을 때 그리는 임시 창문 (방 안 좌표, 아래쪽 방 기준 높이). 창문은 이제 가구라서 모두 null */
   window: { x: number; y: number; w: number; h: number } | null;
   unlock: RoomUnlock;
   /** 가구 자리: 자리 id → 설정 */
@@ -249,45 +260,31 @@ export const ROOMS: readonly RoomInfo[] = [
     id: 'bedroom',
     label: 'Bedroom',
     images: {
-      wall: require('@/assets/room/room_bedroom_wall.png'),
-      floor: require('@/assets/room/room_bedroom_floor.png'),
+      wall: art('room/room_bedroom_wall', require('@/assets/room/room_bedroom_wall.png')),
+      floor: art('room/room_bedroom_floor', require('@/assets/room/room_bedroom_floor.png')),
     },
     wallColor: '#EFE4F0',
     floorColor: '#D6B08A',
-    window: BEDROOM_WINDOW,
+    window: null,
     unlock: { kind: 'start' },
     slots: {
-      wall: wallHang('Bedroom wall', 0.75, 0.313),
-      wall_high: wallHang('Bedroom high wall', 0.8, 0.03),
-      wall_top: wallHang('Bedroom top wall', 0.2, -0.3),
+      ...wallGrid('Bedroom'),
       ...floorGrid('Bedroom'),
-      shelf_low: shelf('Bedroom shelf', 0.12, 0.33, 0.2),
-      shelf_high: shelf('Bedroom high shelf', 0.45, 0.078, 0.3),
     },
   },
   {
     id: 'living',
     label: 'Living room',
     images: {
-      wall: require('@/assets/room/room_living_wall.png'),
-      floor: require('@/assets/room/room_living_floor.png'),
+      wall: art('room/room_living_wall', require('@/assets/room/room_living_wall.png')),
+      floor: art('room/room_living_floor', require('@/assets/room/room_living_floor.png')),
     },
     wallColor: '#F6E9D7',
     floorColor: '#D9B48A',
-    window: { x: 0.6, y: 0.266, w: 0.3, h: 0.234 },
+    window: null,
     unlock: { kind: 'start' },
     slots: {
-      wall: wallHang('Wall', 0.25, 0.297),
-      wall_high: wallHang('High wall', 0.17, 0.03),
-      wall_top: wallHang('Top wall', 0.8, -0.3),
-      window: {
-        label: 'Window',
-        kind: 'window',
-        x: 0.62,
-        y: 0.375,
-        w: 0.26,
-        h: 0.141,
-      },
+      ...wallGrid('Living'),
       rug: {
         label: 'Floor center',
         kind: 'floor',
@@ -299,36 +296,22 @@ export const ROOMS: readonly RoomInfo[] = [
         handle: RUG_HANDLE,
       },
       ...floorGrid('Living'),
-      shelf_low: shelf('Living shelf', 0.5, 0.33, 0.2),
-      shelf_high: shelf('Living high shelf', 0.74, 0.078, 0.24),
-      shelf_top: shelf('Living top shelf', 0.4, -0.12, 0.36),
     },
   },
   {
     id: 'kitchen',
     label: 'Kitchen',
     images: {
-      wall: require('@/assets/room/room_kitchen_wall.png'),
-      floor: require('@/assets/room/room_kitchen_floor.png'),
+      wall: art('room/room_kitchen_wall', require('@/assets/room/room_kitchen_wall.png')),
+      floor: art('room/room_kitchen_floor', require('@/assets/room/room_kitchen_floor.png')),
     },
     wallColor: '#E3EEDF',
     floorColor: '#D2C2AA',
-    window: { x: 0.12, y: 0.281, w: 0.26, h: 0.188 },
+    window: null,
     unlock: { kind: 'start' },
     slots: {
-      window: {
-        label: 'Kitchen window',
-        kind: 'window',
-        x: 0.12,
-        y: 0.391,
-        w: 0.26,
-        h: 0.125,
-      },
-      wall: wallHang('Kitchen wall', 0.82, 0.3),
-      wall_high: wallHang('Kitchen high wall', 0.75, -0.05),
+      ...wallGrid('Kitchen'),
       ...floorGrid('Kitchen'),
-      shelf_low: shelf('Kitchen shelf', 0.55, 0.33, 0.22),
-      shelf_high: shelf('Kitchen high shelf', 0.3, 0.078, 0.26),
     },
   },
 ];
@@ -409,8 +392,7 @@ export const isSlotId = (id: string): id is SlotId => id in ROOM_SLOTS;
  * 그리는 순서 (뒤 → 앞): 선반(높은 것부터) → 벽·창가 → 러그 → 바닥 가구(안쪽부터, 왼쪽부터).
  * 고양이는 바닥 가구 다음에, 앞쪽 자리(front)는 고양이 다음에 그린다
  */
-const drawRank = (s: RoomSlot) =>
-  s.kind === 'shelf' ? 0 : s.kind === 'wall' || s.kind === 'window' ? 1 : s.flat ? 2 : s.front ? 4 : 3;
+const drawRank = (s: RoomSlot) => (s.kind === 'wall' ? 1 : s.flat ? 2 : s.front ? 4 : 3);
 export const SLOT_DRAW_ORDER: readonly SlotId[] = (Object.keys(ROOM_SLOTS) as SlotId[]).sort((a, b) => {
   const A = ROOM_SLOTS[a];
   const B = ROOM_SLOTS[b];
@@ -419,7 +401,8 @@ export const SLOT_DRAW_ORDER: readonly SlotId[] = (Object.keys(ROOM_SLOTS) as Sl
   return (
     drawRank(A) - drawRank(B) ||
     (drawRank(A) <= 1 ? 0 : A.y + A.h - (B.y + B.h)) ||
-    (drawRank(A) === 0 ? A.y - B.y : 0) ||
+    // 벽 칸: 위쪽 줄부터 (선반은 높은 것부터 그린다)
+    (drawRank(A) === 1 ? A.y - B.y : 0) ||
     ax - bx
   );
 });
@@ -428,15 +411,19 @@ export const SLOT_DRAW_ORDER: readonly SlotId[] = (Object.keys(ROOM_SLOTS) as Sl
  * 벽에 붙는 슬롯 (벽과 같이 움직인다). 나머지는 바닥과 같이 움직인다.
  * 선반은 고양이가 올라앉으므로 고양이와 같은 바닥 층에 그린다 (벽보다 살짝 앞으로 튀어나온 선반)
  */
-export const isWallSlot = (slot: RoomSlot) => slot.kind === 'wall' || slot.kind === 'window';
+export const isWallSlot = (slot: RoomSlot) => slot.kind === 'wall';
+/** 벽 칸에 놓였지만 바닥 층(고양이와 같은 층)에 그리는 가구: 선반 (고양이가 올라앉는다) */
+export const drawsOnFloorLayer = (item: Furniture) => item.slot === 'shelf';
 
 /** 처음 고양이가 앉아 있는 자리 (긴 방 좌표) */
 export const CAT_HOME = { x: HOME_ROOM + CAT_SPOT.x, y: CAT_SPOT.y };
 /** 캣타워 위에 앉을 때 크기 (방 너비 대비) */
 export const CAT_PERCH_SIZE = 0.3;
 
+/** 가구가 이 자리에 맞는지: 바닥 가구는 바닥 칸, 벽 가구와 선반은 벽 칸 */
 export function fitsSlot(item: Furniture, slot: RoomSlot): boolean {
-  return item.slot === slot.kind && !!item.flat === !!slot.flat;
+  const kind = item.slot === 'shelf' ? 'wall' : item.slot;
+  return kind === slot.kind && !!item.flat === !!slot.flat;
 }
 
 export type Box = { x: number; y: number; w: number; h: number };
@@ -448,7 +435,12 @@ export function slotBox(slot: RoomSlot): Box {
 
 /** 슬롯 안에서 가구가 차지하는 상자 (긴 방 좌표, 아래쪽 가운데 정렬) */
 export function itemBox(slot: RoomSlot, item: Furniture): Box {
-  const b = slotBox(slot);
+  const s = slotBox(slot);
+  // 선반은 벽 칸 아래쪽에 붙은 얇은 상자 기준 (위로 고양이가 앉을 공간)
+  const b =
+    item.slot === 'shelf'
+      ? { x: s.x, y: s.y + s.h - bh(SHELF_BOX.above + SHELF_BOX.below), w: s.w, h: bh(SHELF_BOX.above + SHELF_BOX.below) }
+      : s;
   const w = b.w * item.size.w;
   const h = b.h * item.size.h;
   return { x: b.x + (b.w - w) / 2, y: b.y + b.h - h, w, h };
@@ -501,8 +493,26 @@ export function footprint(anchor: SlotId, item: Furniture, rot: Rotation): SlotI
   return cells;
 }
 
+// ───────────────────────────────────────────────
+// 놓인 가구로 계산하는 값은 놓인 가구·방향이 바뀔 때만 다시 계산한다 (저장소 객체가 바뀔 때만 새 객체)
+// ───────────────────────────────────────────────
+/** 방향이 없을 때 쓰는 같은 빈 객체 (매번 새 {}를 만들면 캐시가 안 맞는다) */
+export const NO_ROTATIONS: Rotations = Object.freeze({});
+
+/** (놓인 가구, 방향) 객체가 같으면 지난 결과를 돌려준다. 결과는 읽기만 해야 한다 */
+export function byPlacement<R>(compute: (placed: Placed, rotations: Rotations) => R) {
+  const cache = new WeakMap<Placed, WeakMap<Rotations, R>>();
+  return (placed: Placed, rotations: Rotations = NO_ROTATIONS): R => {
+    let inner = cache.get(placed);
+    if (!inner) cache.set(placed, (inner = new WeakMap()));
+    if (!inner.has(rotations)) inner.set(rotations, compute(placed, rotations));
+    return inner.get(rotations) as R;
+  };
+}
+
 /** 칸 → 그 칸을 차지한 가구의 기준 자리 */
-export function occupancy(placed: Placed, rotations: Rotations): Map<SlotId, SlotId> {
+export const occupancy = byPlacement(computeOccupancy);
+function computeOccupancy(placed: Placed, rotations: Rotations): Map<SlotId, SlotId> {
   const map = new Map<SlotId, SlotId>();
   for (const [anchor, id] of Object.entries(placed) as [SlotId, FurnitureId][]) {
     const item = furnitureById(id ?? '');
@@ -596,7 +606,8 @@ export type FoodBowlSpot = { slot: SlotId; x: number; y: number; w: number; eat:
 /** 예전 고정 밥그릇 너비 (방 너비 대비). 고양이 밥 먹는 자리 거리는 이 크기 기준 */
 const BOWL_BASE_W = 0.16;
 
-export function foodBowlSpot(placed: Partial<Record<SlotId, FurnitureId>>): FoodBowlSpot | null {
+export const foodBowlSpot = byPlacement((placed) => computeFoodBowlSpot(placed));
+function computeFoodBowlSpot(placed: Partial<Record<SlotId, FurnitureId>>): FoodBowlSpot | null {
   const slot = SLOT_DRAW_ORDER.slice()
     .sort((a, b) => slotBox(ROOM_SLOTS[a]).x - slotBox(ROOM_SLOTS[b]).x)
     .find((id) => placed[id] === 'food_bowl');
@@ -628,7 +639,8 @@ export type StudyDesk = {
 };
 const FALLBACK_DESK = { x: roomIndex('bedroom') + 0.66, y: by(0.92), size: 0.56 };
 
-export function studyDesk(placed: Placed, rotations: Rotations = {}): StudyDesk {
+export const studyDesk = byPlacement(computeStudyDesk);
+function computeStudyDesk(placed: Placed, rotations: Rotations): StudyDesk {
   const slot = (Object.keys(ROOM_SLOTS) as SlotId[]).find((id) => placed[id] === 'desk') ?? null;
   const desk = furnitureById('desk');
   let spot = FALLBACK_DESK;

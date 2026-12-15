@@ -1,12 +1,13 @@
-import type { ImageSource } from 'expo-image';
+import { art, type TrimmedArt } from '@/features/trimmed-art';
 
-import type { PatternId } from './appearance';
+import type { BodyTypeId, PatternId } from './appearance';
 export type Mood = 'neutral' | 'happy' | 'sleepy' | 'sad';
 
 /** 얼굴 그림: 표정 4가지 + 눈 깜빡임 */
 export type FaceState = Mood | 'blink';
 
-type Img = ImageSource | number | null;
+/** 잘라 낸 그림과 원래 캔버스에서의 자리 (scripts/trim-art.mjs). null이면 아직 그림 없음 */
+export type Img = TrimmedArt | null;
 
 /**
  * 레이어별 그림 (assets/cat/slimbody, 보통 몸집).
@@ -20,11 +21,8 @@ export const CAT_IMAGES: {
   body: Img;
   bodyLine: Img;
   tail: Img;
-  tailPattern: Record<PatternId, Img>;
   tailLine: Img;
   head: Img;
-  /** 머리·몸 무늬 (꼬리 무늬는 tailPattern) */
-  pattern: Record<PatternId, Img>;
   headLine: Img;
   ears: Img;
   earsInner: Img;
@@ -34,31 +32,75 @@ export const CAT_IMAGES: {
   /** 얼굴 전체: 눈·코·수염·입 */
   face: Record<FaceState, Img>;
 } = {
-  body: require('@/assets/cat/slimbody/cat_body.png'),
-  bodyLine: require('@/assets/cat/slimbody/cat_body_line.png'),
-  tail: require('@/assets/cat/slimbody/cat_tail.png'),
-  tailPattern: { tabby: null, solid: null },
-  tailLine: require('@/assets/cat/slimbody/cat_tail_line.png'),
-  head: require('@/assets/cat/slimbody/cat_head.png'),
-  pattern: { tabby: null, solid: null },
-  headLine: require('@/assets/cat/slimbody/cat_head_line.png'),
-  ears: require('@/assets/cat/slimbody/cat_ears.png'),
-  earsInner: require('@/assets/cat/slimbody/cat_ears_inner.png'),
-  earsLine: require('@/assets/cat/slimbody/cat_ears_line.png'),
+  body: art('cat/slimbody/cat_body', require('@/assets/cat/slimbody/cat_body.png')),
+  bodyLine: art('cat/slimbody/cat_body_line', require('@/assets/cat/slimbody/cat_body_line.png')),
+  tail: art('cat/slimbody/cat_tail', require('@/assets/cat/slimbody/cat_tail.png')),
+  tailLine: art('cat/slimbody/cat_tail_line', require('@/assets/cat/slimbody/cat_tail_line.png')),
+  head: art('cat/slimbody/cat_head', require('@/assets/cat/slimbody/cat_head.png')),
+  headLine: art('cat/slimbody/cat_head_line', require('@/assets/cat/slimbody/cat_head_line.png')),
+  ears: art('cat/slimbody/cat_ears', require('@/assets/cat/slimbody/cat_ears.png')),
+  earsInner: art('cat/slimbody/cat_ears_inner', require('@/assets/cat/slimbody/cat_ears_inner.png')),
+  earsLine: art('cat/slimbody/cat_ears_line', require('@/assets/cat/slimbody/cat_ears_line.png')),
   tongue: {
     neutral: null,
     blink: null,
-    happy: require('@/assets/cat/slimbody/cat_face_happy_tongue.png'),
+    happy: art('cat/slimbody/cat_face_happy_tongue', require('@/assets/cat/slimbody/cat_face_happy_tongue.png')),
     sad: null,
-    sleepy: require('@/assets/cat/slimbody/cat_face_sleepy_tongue.png'),
+    sleepy: art('cat/slimbody/cat_face_sleepy_tongue', require('@/assets/cat/slimbody/cat_face_sleepy_tongue.png')),
   },
   face: {
-    neutral: require('@/assets/cat/slimbody/cat_face_neutral.png'),
-    blink: require('@/assets/cat/slimbody/cat_face_blink.png'),
-    happy: require('@/assets/cat/slimbody/cat_face_happy.png'),
-    sad: require('@/assets/cat/slimbody/cat_face_sad.png'),
-    sleepy: require('@/assets/cat/slimbody/cat_face_sleepy.png'),
+    neutral: art('cat/slimbody/cat_face_neutral', require('@/assets/cat/slimbody/cat_face_neutral.png')),
+    blink: art('cat/slimbody/cat_face_blink', require('@/assets/cat/slimbody/cat_face_blink.png')),
+    happy: art('cat/slimbody/cat_face_happy', require('@/assets/cat/slimbody/cat_face_happy.png')),
+    sad: art('cat/slimbody/cat_face_sad', require('@/assets/cat/slimbody/cat_face_sad.png')),
+    sleepy: art('cat/slimbody/cat_face_sleepy', require('@/assets/cat/slimbody/cat_face_sleepy.png')),
   },
+};
+
+/**
+ * 무늬 그림 (몸집별). 머리·꼬리는 따로 움직이므로 무늬도 몸·머리·꼬리 레이어로 나뉜다.
+ * 흰색 + 진하기로 그려져 있고 앱에서 무늬 색으로 칠한다. null이면 무늬 없음.
+ * scripts/make-pattern-layers.mjs가 reference/stripes_only.png에서 만든다
+ */
+export type PatternParts = { body: Img; head: Img; tail: Img };
+export const PATTERN_IMAGES: Record<BodyTypeId, Record<PatternId, PatternParts | null>> = {
+  slim: {
+    solid: null,
+    stripes: {
+      body: art('cat/slimbody/cat_body_pattern_stripes', require('@/assets/cat/slimbody/cat_body_pattern_stripes.png')),
+      head: art('cat/slimbody/cat_head_pattern_stripes', require('@/assets/cat/slimbody/cat_head_pattern_stripes.png')),
+      tail: art('cat/slimbody/cat_tail_pattern_stripes', require('@/assets/cat/slimbody/cat_tail_pattern_stripes.png')),
+    },
+  },
+  chubby: {
+    solid: null,
+    stripes: {
+      body: art('cat/fatbody/cat_body_pattern_stripes', require('@/assets/cat/fatbody/cat_body_pattern_stripes.png')),
+      head: art('cat/fatbody/cat_head_pattern_stripes', require('@/assets/cat/fatbody/cat_head_pattern_stripes.png')),
+      tail: art('cat/fatbody/cat_tail_pattern_stripes', require('@/assets/cat/fatbody/cat_tail_pattern_stripes.png')),
+    },
+  },
+};
+
+/**
+ * 몸집별 몸 그림. 몸(body)과 몸 선(bodyLine)만 몸집마다 다르고 나머지 레이어는 CAT_IMAGES를 같이 쓴다.
+ * 통통한 몸: assets/cat/fatbody (완성 비교 그림은 fatbody/reference)
+ */
+export const BODY_IMAGES: Record<BodyTypeId, { body: Img; bodyLine: Img }> = {
+  slim: { body: CAT_IMAGES.body, bodyLine: CAT_IMAGES.bodyLine },
+  chubby: {
+    body: art('cat/fatbody/cat_body', require('@/assets/cat/fatbody/cat_body.png')),
+    bodyLine: art('cat/fatbody/cat_body_line', require('@/assets/cat/fatbody/cat_body_line.png')),
+  },
+};
+
+/**
+ * 몸집별 꼬리 위치 (캔버스 %, 슬림 기준에서 옮기는 양). 통통한 몸은 몸이 넓어 꼬리가 오른쪽 위로 나온다.
+ * 꼬리 그림은 같고 자리만 옮긴다 (fatbody/reference/cat_complete.png와 겹쳐 맞춘 값)
+ */
+export const BODY_TAIL_OFFSET: Record<BodyTypeId, { x: number; y: number }> = {
+  slim: { x: 0, y: 0 },
+  chubby: { x: 3.83, y: -1.83 },
 };
 
 /** 꼬리 뿌리 위치 (캔버스 왼쪽 위 기준 %, 0~100). 꼬리는 이 점을 축으로 흔들린다 */
@@ -99,30 +141,35 @@ export type LayerPaint = 'fur' | 'pattern' | 'none';
 /** 어떤 애니메이션을 받는지 */
 export type LayerMotion = 'tail' | 'ears';
 
-export type CatLayerId = keyof typeof CAT_IMAGES;
+/** 무늬 레이어 (PATTERN_IMAGES의 몸·머리·꼬리 부분) */
+export type PatternLayerId = 'bodyPattern' | 'headPattern' | 'tailPattern';
+export type CatLayerId = keyof typeof CAT_IMAGES | PatternLayerId;
 
 export type CatLayer = {
   id: CatLayerId;
   paint: LayerPaint;
-  /** 그림이 무늬별/얼굴별로 다르면 그 기준 */
-  variantBy?: 'pattern' | 'face';
+  /** 그림이 얼굴별로 다르면 */
+  variantBy?: 'face';
+  /** 무늬 레이어면 PATTERN_IMAGES의 어느 부분인지 */
+  patternPart?: keyof PatternParts;
   motion?: LayerMotion;
   /** 머리에 붙은 레이어 (밥 먹을 때 고개를 숙이면 같이 움직인다) */
   onHead?: boolean;
 };
 
 /**
- * 아래에서 위로 그리는 순서: 몸 → 꼬리 → 머리 → 무늬 → 귀 → 혀 → 얼굴.
+ * 아래에서 위로 그리는 순서: 몸 → 꼬리 → 머리 → 귀 → 혀 → 얼굴. 무늬는 각 부위의 털 바로 위, 선 아래.
  * (완성 그림 cat_complete.png와 겹쳐 비교해서 정한 순서)
  */
 export const CAT_LAYERS: readonly CatLayer[] = [
   { id: 'body', paint: 'fur' },
+  { id: 'bodyPattern', paint: 'pattern', patternPart: 'body' },
   { id: 'bodyLine', paint: 'none' },
   { id: 'tail', paint: 'fur', motion: 'tail' },
-  { id: 'tailPattern', paint: 'pattern', variantBy: 'pattern', motion: 'tail' },
+  { id: 'tailPattern', paint: 'pattern', patternPart: 'tail', motion: 'tail' },
   { id: 'tailLine', paint: 'none', motion: 'tail' },
   { id: 'head', paint: 'fur', onHead: true },
-  { id: 'pattern', paint: 'pattern', variantBy: 'pattern' },
+  { id: 'headPattern', paint: 'pattern', patternPart: 'head', onHead: true },
   { id: 'headLine', paint: 'none', onHead: true },
   { id: 'ears', paint: 'fur', motion: 'ears', onHead: true },
   { id: 'earsInner', paint: 'none', motion: 'ears', onHead: true },

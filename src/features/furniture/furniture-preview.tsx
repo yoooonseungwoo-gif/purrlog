@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { useState } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -7,6 +6,8 @@ import { StudyScene } from '@/features/focus/study-scene';
 import { FoodBowl } from '@/features/food/food-bowl';
 
 import { isMirrored, isSideways, type Rotation } from '@/features/room/room-layout';
+
+import { FittedArt } from '@/features/trimmed-art';
 
 import type { Furniture } from './catalog';
 
@@ -26,11 +27,8 @@ export function FurniturePreview({ item, style, inRoom = false, rotation = 0 }: 
   if (image != null) {
     // 옆모습 그림이 없으면 앞모습을 좁은 상자에 맞춰 눌러 그린다
     const fill = inRoom && (item.stretch || (side && !item.sideImage));
-    return (
-      <View style={[style, flip]}>
-        <Image source={image} style={StyleSheet.absoluteFill} contentFit={fill ? 'fill' : 'contain'} />
-      </View>
-    );
+    // 빈 곳을 잘라 낸 그림을 원래 캔버스 자리에 맞춰 그린다 (보이는 모습은 원본과 같다)
+    return <FittedArt art={image} fit={fill ? 'fill' : 'contain'} style={[style, flip]} />;
   }
   return (
     <View style={[styles.box, { backgroundColor: item.placeholderColor }, style]}>

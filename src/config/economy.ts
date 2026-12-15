@@ -87,6 +87,8 @@ export const ECONOMY = {
     cushion: 30,
     plant: 40,
     rug: 60,
+    window: 60,
+    curtain_window: 90,
     picture_frame: 80,
     scratcher: 100,
     cat_cave: 150,

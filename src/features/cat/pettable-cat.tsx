@@ -53,6 +53,9 @@ type Float = { id: number; x: number; y: number; text: string; kind: 'heart' | '
 type Props = {
   furColor: string;
   pattern: string;
+  patternColor?: string;
+  /** 몸집 */
+  bodyType?: string;
   /** 쓰다듬지 않을 때의 표정 */
   mood?: Mood;
   size?: number;
@@ -79,7 +82,7 @@ type Props = {
  *   진동 + 골골송 + 하트. 옆으로 밀면 고양이가 아니라 방이 움직이고, 두 손가락으로 벌리면 방이 확대된다.
  * - 탭: 귀만 움찔.
  */
-export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, onTap, onPetStart, touchScale, nodding = false, simultaneousWith, breathDrive }: Props) {
+export function PettableCat({ furColor, pattern, patternColor, bodyType, mood = 'neutral', size = 260, onTap, onPetStart, touchScale, nodding = false, simultaneousWith, breathDrive }: Props) {
   /** 손가락 위치를 고양이 캔버스 안의 위치(px)로 */
   const local = (v: number) => (Platform.OS === 'web' && touchScale ? v / touchScale() : v);
   const petCat = useGameStore((s) => s.petCat);
@@ -251,6 +254,8 @@ export function PettableCat({ furColor, pattern, mood = 'neutral', size = 260, o
         <CatView
           furColor={furColor}
           pattern={pattern}
+          patternColor={patternColor}
+          bodyType={bodyType}
           mood={shownMood}
           size={size}
           tailFast={activeZone === 'back'}

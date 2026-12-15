@@ -27,6 +27,7 @@ import { useGameStore } from '@/store/game-store';
 
 import { CatMenu } from './cat-menu';
 import { FurniturePicker } from './furniture-picker';
+import { PERF_FLAGS, type PerfFlag, usePerfFlags } from './perf-flags';
 import { ImmersiveEdges, SystemBars, useEdgeSwipe, useImmersive } from './immersive';
 import { useRoomSheet } from './room-sheet';
 import {
@@ -41,7 +42,7 @@ import {
   SetupSheet,
 } from './room-activity';
 import { foodBowlSpot, occupancy, type SlotId } from './room-layout';
-import { RoomView } from './room-view';
+import { type DecorLayer, RoomView } from './room-view';
 import { perchRoutes } from './perch-graph';
 import { useCatPerch } from './use-cat-perch';
 
@@ -121,6 +122,10 @@ export function RoomScreen() {
   const [bowlFocus, setBowlFocus] = useState(0);
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   const [decorating, setDecorating] = useState(false);
+  /** 꾸미기: 바닥 칸과 벽 칸 중 어느 쪽을 보여 줄지 */
+  const [decorLayer, setDecorLayer] = useState<DecorLayer>('floor');
+  /** Decorate를 누르면 바닥·벽 고르기 창 */
+  const [layerChooser, setLayerChooser] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<SlotId | null>(null);
   /** 옮기려고 고른 가구의 자리 (Move를 누른 뒤 놓을 칸을 고르는 중) */
   const [moving, setMoving] = useState<SlotId | null>(null);
@@ -143,6 +148,9 @@ export function RoomScreen() {
   }, [perch, onBehavior]);
 
   const showDecorate = decorating || pending !== null;
+  /** 꾸미기에서 보이는 칸. 가게에서 고른 가구·옮기는 가구는 그 가구가 들어가는 쪽 */
+  const placingItem = movingItem ?? pending;
+  const shownLayer: DecorLayer = placingItem ? (placingItem.slot === 'floor' ? 'floor' : 'wall') : decorLayer;
 
   const place_ = (slot: SlotId, id: FurnitureId) => {
     placeFurniture(slot, id);
@@ -179,9 +187,17 @@ export function RoomScreen() {
       setMoving(null);
       if (pending) clearPending();
     } else {
-      setDecorating(true);
+      // 바닥과 벽 중 어디를 꾸밀지 먼저 고른다
       setBowlMenu(false);
+      setLayerChooser(true);
     }
+  };
+  const startDecorate = (layer: DecorLayer) => {
+    setLayerChooser(false);
+    setDecorLayer(layer);
+    setSelectedSlot(null);
+    setDecorating(true);
+    tap();
   };
 
   // 밥그릇은 처음엔 없다: 가게에서 사서 방에 놓아야 밥을 줄 수 있다
@@ -321,6 +337,8 @@ export function RoomScreen() {
   // 위에 겹쳐 띄운 이름·포만감 줄의 높이 (방 이름 버튼·말풍선·알림이 그 아래에 온다)
   const [hudHeight, setHudHeight] = useState(0);
   const [devOpen, setDevOpen] = useState(false);
+  const perfOff = usePerfFlags((s) => s.off);
+  const togglePerf = usePerfFlags((s) => s.toggle);
 
   return (
     <View style={styles.screen}>
@@ -375,6 +393,7 @@ export function RoomScreen() {
               tap();
             }}
             rotations={rotations}
+            decorLayer={shownLayer}
             onSelectedAction={(slot, action) => {
               if (action === 'rotate') {
                 const anchor = rotateFurniture(slot);
@@ -427,6 +446,26 @@ export function RoomScreen() {
             </Pressable>
             <TreatsBadge />
           </View>
+          )}
+          {showDecorate && !placingItem && (
+            // 꾸미는 중에 바닥 ↔ 벽 바꾸기
+            <View style={styles.layerSwitch}>
+              {(['floor', 'wall'] as const).map((l) => (
+                <Pressable
+                  key={l}
+                  onPress={() => {
+                    setDecorLayer(l);
+                    setSelectedSlot(null);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: decorLayer === l }}
+                  style={[styles.layerTab, decorLayer === l && styles.layerTabOn]}>
+                  <Text style={[styles.layerTabText, decorLayer === l && styles.layerTabTextOn]}>
+                    {l === 'floor' ? 'Floor' : 'Wall'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
           )}
           {showDecorate && (
             <Text style={styles.hint}>
@@ -497,6 +536,14 @@ export function RoomScreen() {
                 <Text style={[styles.devText, mood === m.id && styles.devTextOn]}>{m.label}</Text>
               </Pressable>
             ))}
+            {(Object.keys(PERF_FLAGS) as PerfFlag[]).map((f) => (
+              // 끄면 검은 버튼: 그 부분을 그리지 않는다 (UI fps 비교용)
+              <Pressable key={f} onPress={() => togglePerf(f)} style={[styles.devButton, perfOff[f] && styles.devButtonOn]}>
+                <Text style={[styles.devText, perfOff[f] && styles.devTextOn]}>
+                  {perfOff[f] ? `${PERF_FLAGS[f]} 끔` : PERF_FLAGS[f]}
+                </Text>
+              </Pressable>
+            ))}
             {perchRouteMap.size > 0 && (
               <Pressable onPress={togglePerch} style={[styles.devButton, perch && styles.devButtonOn]}>
                 <Text style={[styles.devText, perch && styles.devTextOn]}>타워</Text>
@@ -519,6 +566,31 @@ export function RoomScreen() {
           devOpen={devOpen}
           onDev={() => setDevOpen((o) => !o)}
         />
+      )}
+
+      {/* Decorate를 누르면: 바닥 또는 벽 고르기 */}
+      {layerChooser && (
+        <Pressable style={styles.chooserBackdrop} onPress={() => setLayerChooser(false)}>
+          <View style={styles.chooser}>
+            <Text style={styles.chooserTitle}>What do you want to decorate?</Text>
+            <View style={styles.chooserRow}>
+              <Pressable
+                onPress={() => startDecorate('floor')}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.chooserButton, pressed && styles.chooserPressed]}>
+                <Text style={styles.chooserIcon}>🛋️</Text>
+                <Text style={styles.chooserLabel}>Floor</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => startDecorate('wall')}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.chooserButton, pressed && styles.chooserPressed]}>
+                <Text style={styles.chooserIcon}>🖼️</Text>
+                <Text style={styles.chooserLabel}>Wall</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Pressable>
       )}
 
       <SetupSheet kind={inActivity ? null : requested} onClose={closeSheet} />
@@ -624,6 +696,39 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.9)',
   },
   toastSpot: { position: 'absolute', left: 0, right: 0 },
+  layerSwitch: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+  },
+  layerTab: { paddingVertical: 5, paddingHorizontal: 16, borderRadius: 13 },
+  layerTabOn: { backgroundColor: '#E8964A' },
+  layerTabText: { fontSize: 14, fontWeight: '700', color: '#B4612A' },
+  layerTabTextOn: { color: '#fff' },
+  chooserBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(40,25,15,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chooser: { padding: 20, borderRadius: 22, backgroundColor: '#FFF8EE', gap: 14, alignItems: 'center' },
+  chooserTitle: { fontSize: 16, fontWeight: '800', color: '#5A3A22' },
+  chooserRow: { flexDirection: 'row', gap: 12 },
+  chooserButton: {
+    width: 110,
+    paddingVertical: 16,
+    borderRadius: 18,
+    backgroundColor: '#fff',
+    borderWidth: 2,
+    borderColor: '#E8964A',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chooserPressed: { opacity: 0.7 },
+  chooserIcon: { fontSize: 30 },
+  chooserLabel: { fontSize: 16, fontWeight: '800', color: '#B4612A' },
   hidden: { opacity: 0 },
   name: { maxWidth: '40%', fontSize: 15, fontWeight: '800', color: '#3B2A22' },
   gauge: { flex: 1 },

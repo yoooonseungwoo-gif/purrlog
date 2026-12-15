@@ -1,5 +1,5 @@
 // 얼굴 그림에서 눈 테두리 안쪽을 흰색으로 채운다 (털색이 비쳐 보이지 않게).
-// 사용: node scripts/fill-eye-whites.mjs assets/cat/slimbody/cat_face_neutral.png [...]
+// 사용: node scripts/fill-eye-whites.mjs assets/cat/slimbody/full/cat_face_neutral.png (그 뒤 trim-art.mjs) [...]
 // 한 번만 실행한다 (원본은 따로 보관해 두기).
 import { readPng, writePng } from './png-lite.mjs';
 

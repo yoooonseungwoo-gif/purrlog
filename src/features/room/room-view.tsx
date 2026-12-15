@@ -16,7 +16,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Polygon } from 'react-native-svg';
+import Svg, { Circle, G, Line, Polygon, Rect } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { ECONOMY } from '@/config/economy';
@@ -49,8 +49,10 @@ import {
   FOREGROUND_PROPS,
   fitsSlot,
   HOME_ROOM,
+  drawsOnFloorLayer,
   isRotatable,
   isWallSlot,
+  NO_ROTATIONS,
   occupancy,
   perchPoint,
   placedBox,
@@ -75,6 +77,8 @@ import {
 } from './room-layout';
 import { unreachableSlots } from './perch-graph';
 import { CAT_PERCH } from './use-cat-perch';
+import { usePerfOn } from './perf-flags';
+import { TrimmedImage } from '@/features/trimmed-art';
 
 /** 고양이 그림 안에서 발이 닿는 높이 (그림 위쪽 0 ~ 아래쪽 1) */
 const CAT_FEET_Y = 0.92;
@@ -99,6 +103,9 @@ const plusSize = (tileH: number) => {
   return { width: d, height: d, borderRadius: d / 2 };
 };
 
+export type DecorLayer = 'floor' | 'wall';
+/** 원근 순서 상자 안에서 불 끄기 층의 zIndex (가구·고양이 순서보다 위) */
+const Z_TOP = 10_000;
 export type SelectedAction = 'rotate' | 'move' | 'remove';
 /** 고른 가구 메뉴 크기 (px) */
 const MENU = { width: 120, row: 34, gap: 6 } as const;
@@ -110,7 +117,7 @@ type Props = {
   /** 위쪽에 겹쳐 띄운 버튼들의 높이(px). 방 이름 버튼과 말풍선이 그 아래에 온다 */
   insetTop?: number;
   placed: Placed;
-  cat: { name?: string; furColor: string; pattern: string };
+  cat: { name?: string; furColor: string; pattern: string; patternColor?: string; bodyType?: string };
   mood: Mood;
   /** 고양이가 앉아 있는 타워 슬롯 (바닥이면 null) */
   /** 캣타워·선반으로 올라가는 길 (밟고 가는 발판, 긴 방 좌표). 바닥이면 null */
@@ -138,6 +145,8 @@ type Props = {
   onRemove: (slot: SlotId) => void;
   /** 놓인 가구의 방향 (기준 자리별) */
   rotations?: Rotations;
+  /** 꾸미기에서 보이는 칸: 바닥 칸 또는 벽 칸 */
+  decorLayer?: DecorLayer;
   /** 고른 가구 메뉴: 돌리기 · 옮기기 · 빼기 */
   onSelectedAction?: (slot: SlotId, action: SelectedAction) => void;
   /** 공부 중: 고양이가 책상에 앉아 있을 때의 표정. 공부가 아니면 null */
@@ -209,7 +218,8 @@ export function RoomView({
   selectedSlot,
   onSlotPress,
   onRemove,
-  rotations = {},
+  rotations = NO_ROTATIONS,
+  decorLayer = 'floor',
   onSelectedAction,
   atDesk = null,
   meditating = false,
@@ -224,7 +234,6 @@ export function RoomView({
   const worldW = ROOM_COUNT * W;
   const { camera, gesture, glideTo, pinch } = useRoomCamera(W, H, VW, VH, busy);
   const { parallax } = ROOM_CAMERA;
-  const skyStyle = useLayerStyle(camera, parallax.sky);
   const wallStyle = useLayerStyle(camera, parallax.wall);
   const floorStyle = useLayerStyle(camera, 1);
   const frontStyle = useLayerStyle(camera, parallax.front);
@@ -329,7 +338,8 @@ export function RoomView({
     const item = furnitureById(placed[slotId] ?? '');
     // 밥그릇은 밥 먹는 연출이 있어서 따로 그린다
     if (!item || item.id === 'food_bowl') return [];
-    return [{ slotId, item, wall: isWallSlot(ROOM_SLOTS[slotId]) }];
+    // 선반은 벽 칸에 있어도 고양이가 올라앉으므로 바닥 층에 그린다
+    return [{ slotId, item, wall: isWallSlot(ROOM_SLOTS[slotId]) && !drawsOnFloorLayer(item) }];
   });
   /** 러그·선반: 바닥 가구보다 늘 뒤 */
   const behindAll = items.filter((i) => !i.wall && (i.item.flat || i.item.slot !== 'floor'));
@@ -390,19 +400,18 @@ export function RoomView({
     }
   }
   const grounds = drawables.map((d) => d.ground);
-  const [catIndex, setCatIndex] = useState(0);
-  useAnimatedReaction(
-    () => {
-      const g = perchGround ?? catY.get();
-      let n = 0;
-      for (let i = 0; i < grounds.length; i++) if (grounds[i] <= g) n++;
-      return n;
-    },
-    (n, prev) => {
-      if (n !== prev) scheduleOnRN(setCatIndex, n);
-    },
-    [grounds, perchGround],
-  );
+  /**
+   * 고양이의 그리는 순서(zIndex): 고양이보다 먼 가구 다음. UI 스레드에서 바로 바뀌어서
+   * 고양이가 가구 앞뒤를 지나가도 방 전체를 다시 그리지 않는다.
+   * 공부·명상 중에는 불 끄기·책상보다 위 (가구 i번은 zIndex 2i, 고양이는 그 사이 홀수)
+   */
+  const catOrderStyle = useAnimatedStyle(() => {
+    if (dimmed) return { zIndex: Z_TOP + 2 };
+    const g = perchGround ?? catY.get();
+    let n = 0;
+    for (let i = 0; i < grounds.length; i++) if (grounds[i] <= g) n++;
+    return { zIndex: 2 * n + 1 };
+  });
   const effect = feeding ? ECONOMY.food[feeding.kind] : null;
   const floatText = effect
     ? effect.affection > 0
@@ -413,68 +422,104 @@ export function RoomView({
   // 꾸미기: 놓았지만 고양이가 오를 수 없는 선반
   const unreachable = decorating ? unreachableSlots(placed, rotations) : [];
   const occ = decorating ? occupancy(placed, rotations) : new Map<SlotId, SlotId>();
-  const slotOverlays = (wall: boolean) =>
-    decorating && (
-      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-        {SLOT_DRAW_ORDER.filter((id) => isWallSlot(ROOM_SLOTS[id]) === wall)
-          // 러그 버튼은 바닥 타일 위에 와야 눌린다
-          .sort((a, b) => Number(!!ROOM_SLOTS[a].handle) - Number(!!ROOM_SLOTS[b].handle))
-          .map((slotId) => {
-          const slot = ROOM_SLOTS[slotId];
-          // 두 칸 가구가 걸친 칸은 그 가구의 기준 자리를 가리킨다
-          const owner = occ.get(slotId) ?? (placed[slotId] ? slotId : null);
-          const occupied = owner !== null;
-          const fitsPending = pending ? fitsSlot(pending, slot) : false;
-          if (pending && !fitsPending) return null;
-          const selected = selectedSlot !== null && selectedSlot === owner;
-          const active = fitsPending || selected;
-          const press = () => onSlotPress(pending ? slotId : (owner ?? slotId));
-          // 바닥 칸: 바닥에 눕힌 타일. 타일끼리 겹치지 않아 타일 아무 데나 누르면 된다
-          if (slot.tile) {
-            const off = roomIndex(slot.room);
-            const pts = slot.tile.map((q) => ({ x: (off + q.x) * W, y: q.y * H }));
-            const left = Math.min(...pts.map((q) => q.x));
-            const top = Math.min(...pts.map((q) => q.y));
-            const w = Math.max(...pts.map((q) => q.x)) - left;
-            const h = Math.max(...pts.map((q) => q.y)) - top;
-            return (
-              <View key={slotId} style={{ position: 'absolute', left, top, width: w, height: h }} pointerEvents="box-none">
-                <Svg width={w} height={h} style={StyleSheet.absoluteFill} pointerEvents="none">
-                  <Polygon
-                    points={pts.map((q) => `${q.x - left},${q.y - top}`).join(' ')}
-                    fill={active ? 'rgba(232,150,74,0.3)' : occupied ? 'rgba(60,40,30,0.12)' : 'rgba(255,255,255,0.32)'}
-                    stroke={active ? '#E8964A' : 'rgba(60,40,30,0.45)'}
-                    strokeWidth={2}
-                    strokeDasharray={active || occupied ? undefined : '6 4'}
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-                <Pressable
-                  onPress={press}
-                  accessibilityRole="button"
-                  accessibilityLabel={occupied ? `${slot.label}: ${placed[owner]}` : `Add to ${slot.label}`}
-                  style={({ pressed }) => [StyleSheet.absoluteFill, styles.tileCenter, pressed && styles.pressed]}>
-                  {(!occupied || fitsPending) && (
-                    // 5×5 칸은 작아서 + 버튼도 타일 높이에 맞춘다
-                    <View style={[styles.plus, plusSize(h)]}>
-                      <Text style={[styles.plusText, { fontSize: plusSize(h).width * 0.7, lineHeight: plusSize(h).width * 0.8 }]}>+</Text>
-                    </View>
-                  )}
-                </Pressable>
-              </View>
-            );
-          }
+  /**
+   * 꾸미기 칸. 칸(바닥 타일·벽 칸)은 방마다 SVG 한 장에 도형으로 그리고, 누르기도 도형이 직접 받는다.
+   * 칸마다 뷰를 여러 개 만들면 수백 개가 되어 꾸미기가 느려진다. 보이는 방(지금 방과 양옆)만 그린다.
+   * 러그 버튼·"닿을 수 없어요" 표시·고른 가구 메뉴는 몇 개 안 되므로 뷰로 둔다
+   */
+  const slotOverlays = (wall: boolean) => {
+    if (!decorating || decorLayer !== (wall ? 'wall' : 'floor')) return null;
+    const ids = SLOT_DRAW_ORDER.filter(
+      (id) => isWallSlot(ROOM_SLOTS[id]) === wall && Math.abs(roomIndex(ROOM_SLOTS[id].room) - room) <= 1,
+    );
+    const info = (slotId: SlotId) => {
+      const slot = ROOM_SLOTS[slotId];
+      // 여러 칸 가구가 걸친 칸은 그 가구의 기준 자리를 가리킨다
+      const owner = occ.get(slotId) ?? (placed[slotId] ? slotId : null);
+      const fitsPending = pending ? fitsSlot(pending, slot) : false;
+      const selected = selectedSlot !== null && selectedSlot === owner;
+      return { slot, owner, occupied: owner !== null, fitsPending, selected, active: fitsPending || selected };
+    };
+    const press = (slotId: SlotId, owner: SlotId | null) => onSlotPress(pending ? slotId : (owner ?? slotId));
+    const rooms = ROOMS.map((_, i) => i).filter((i) => Math.abs(i - room) <= 1);
 
-          // 러그 자리: 바닥 타일과 겹치므로 작은 버튼만 (러그를 놓을 때는 자리 테두리도 보인다)
-          if (slot.handle) {
+    return (
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        {rooms.map((ri) => (
+          <Svg
+            key={`slots-${ri}`}
+            width={W}
+            height={H}
+            style={{ position: 'absolute', left: ri * W, top: 0 }}>
+            {ids
+              .filter((id) => roomIndex(ROOM_SLOTS[id].room) === ri && !ROOM_SLOTS[id].handle)
+              .map((slotId) => {
+                const { slot, owner, occupied, fitsPending, active } = info(slotId);
+                if (pending && !fitsPending) return null;
+                const showPlus = !occupied || fitsPending;
+                const stroke = active ? '#E8964A' : occupied ? 'rgba(60,40,30,0.3)' : 'rgba(60,40,30,0.45)';
+                const fill = active ? 'rgba(232,150,74,0.3)' : occupied ? 'rgba(60,40,30,0.12)' : 'rgba(255,255,255,0.3)';
+                const dash = active || occupied ? undefined : '6 4';
+                // 바닥: 눕힌 타일 (사다리꼴), 벽: 둥근 네모
+                let cx: number;
+                let cy: number;
+                let h: number;
+                let shape: ReactNode;
+                if (slot.tile) {
+                  const pts = slot.tile.map((q) => ({ x: q.x * W, y: q.y * H }));
+                  const ys = pts.map((q) => q.y);
+                  cx = pts.reduce((a, q) => a + q.x, 0) / pts.length;
+                  cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+                  h = Math.max(...ys) - Math.min(...ys);
+                  shape = (
+                    <Polygon
+                      points={pts.map((q) => `${q.x},${q.y}`).join(' ')}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={2}
+                      strokeDasharray={dash}
+                      strokeLinejoin="round"
+                    />
+                  );
+                } else {
+                  const x = slot.x * W;
+                  const y = slot.y * H;
+                  const w = slot.w * W;
+                  h = slot.h * H;
+                  cx = x + w / 2;
+                  cy = y + h / 2;
+                  shape = (
+                    <Rect x={x} y={y} width={w} height={h} rx={10} fill={fill} stroke={stroke} strokeWidth={2} strokeDasharray={dash} />
+                  );
+                }
+                const r = plusSize(h).width / 2;
+                return (
+                  <G key={slotId} onPress={() => press(slotId, owner)}>
+                    {shape}
+                    {showPlus && (
+                      <>
+                        <Circle cx={cx} cy={cy} r={r} fill="#E8964A" />
+                        <Line x1={cx - r * 0.5} y1={cy} x2={cx + r * 0.5} y2={cy} stroke="#fff" strokeWidth={r * 0.3} strokeLinecap="round" />
+                        <Line x1={cx} y1={cy - r * 0.5} x2={cx} y2={cy + r * 0.5} stroke="#fff" strokeWidth={r * 0.3} strokeLinecap="round" />
+                      </>
+                    )}
+                  </G>
+                );
+              })}
+          </Svg>
+        ))}
+
+        {/* 러그 자리: 바닥 타일과 겹치므로 작은 버튼만 (러그를 놓을 때는 자리 테두리도 보인다) */}
+        {ids
+          .filter((id) => ROOM_SLOTS[id].handle)
+          .map((slotId) => {
+            const { slot, occupied, fitsPending, selected, active } = info(slotId);
+            if ((pending && !fitsPending) || !slot.handle) return null;
             const off = roomIndex(slot.room);
             return (
               <View key={slotId} style={StyleSheet.absoluteFill} pointerEvents="box-none">
                 {active && (
-                  <View
-                    pointerEvents="none"
-                    style={[boxStyle(slotBox(slot), W, H), styles.slot, styles.slotActive]}
-                  />
+                  <View pointerEvents="none" style={[boxStyle(slotBox(slot), W, H), styles.slot, styles.slotActive]} />
                 )}
                 <View
                   pointerEvents="box-none"
@@ -500,49 +545,24 @@ export function RoomView({
                 </View>
               </View>
             );
-          }
+          })}
 
-          return (
-            <View key={slotId} style={boxStyle(slotBox(slot), W, H)} pointerEvents="box-none">
-              {/* 빈 자리는 + 버튼만 눌린다: 투명한 네모 칸이 겹친 다른 자리의 +를 가리지 않게 */}
-              <View
-                pointerEvents="box-none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  styles.slot,
-                  occupied ? styles.slotOccupied : styles.slotEmpty,
-                  (fitsPending || selected) && styles.slotActive,
-                ]}>
-                {occupied && (
-                  <Pressable
-                    onPress={() => onSlotPress(slotId)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${slot.label}: ${placed[slotId]}`}
-                    style={StyleSheet.absoluteFill}
-                  />
-                )}
-                {(!occupied || fitsPending) && (
-                  <Pressable
-                    onPress={() => onSlotPress(slotId)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Add to ${slot.label}`}
-                    hitSlop={12}
-                    style={({ pressed }) => [styles.plus, pressed && styles.pressed]}>
-                    <Text style={styles.plusText}>+</Text>
-                  </Pressable>
-                )}
-              </View>
-              {occupied && unreachable.includes(slotId) && (
-                <View style={styles.noReach} pointerEvents="none">
+        {/* 놓았지만 고양이가 오를 수 없는 선반 */}
+        {!pending &&
+          unreachable
+            .filter((id) => ids.includes(id))
+            .map((slotId) => (
+              <View key={`noreach-${slotId}`} style={boxStyle(slotBox(ROOM_SLOTS[slotId]), W, H)} pointerEvents="none">
+                <View style={styles.noReach}>
                   <Text style={styles.noReachText}>Can&apos;t reach · needs a step</Text>
                 </View>
-              )}
-            </View>
-          );
-          })}
+              </View>
+            ))}
+
         {selectedMenu(wall)}
       </View>
     );
+  };
 
   /**
    * 고른 가구의 메뉴: 돌리기 · 옮기기 · 빼기를 세로로. 가구 그림 가운데에 띄운다.
@@ -554,6 +574,7 @@ export function RoomView({
     const item = furnitureById(placed[selectedSlot] ?? '');
     // 러그는 자기 버튼이 따로 있다
     if (!slot || !item || isWallSlot(slot) !== wall || slot.handle) return null;
+    // 선반은 바닥 층에 그리므로 메뉴 위치도 바닥 층 기준이지만, 벽 칸 메뉴와 함께 벽 층에 띄운다 (조금 어긋나도 괜찮다)
     const box = placedBox(selectedSlot, item, rotations[selectedSlot] ?? 0);
     const actions: { id: SelectedAction; label: string; style?: object }[] = [
       ...(isRotatable(item) ? [{ id: 'rotate' as const, label: '↻ Rotate', style: styles.rotate }] : []),
@@ -582,24 +603,24 @@ export function RoomView({
   };
 
   const layer = { width: worldW, height: H };
+  // 개발용 끄기 스위치 (Dev 패널)
+  const perfRoomArt = usePerfOn('roomArt');
+  const perfFurniture = usePerfOn('furniture');
+  const perfCat = usePerfOn('cat');
+  const perfFront = usePerfOn('front');
   const catName = cat.name || 'Cat';
 
   return (
     <View style={[styles.roomClip, { width: VW, height: VH }]}>
       <GestureDetector gesture={gesture}>
         <View style={StyleSheet.absoluteFill}>
-          {/* 하늘: 벽 그림이 있을 때 (창문이 투명) 벽 뒤로 보인다 */}
-          {ROOMS.some((r) => r.images.wall) && (
-            <Animated.View style={[styles.layer, layer, skyStyle]} pointerEvents="none">
-              <Sky W={W} H={H} />
-            </Animated.View>
-          )}
+          {/* 하늘 층은 없다: 벽 그림에 창문 구멍이 없고, 창문 가구는 유리에 하늘을 그려 넣었다 */}
 
           {/* 벽 */}
           <Animated.View style={[styles.layer, layer, wallStyle]} pointerEvents="box-none">
-            <Walls W={W} H={H} camera={camera} />
+            {perfRoomArt && <Walls W={W} H={H} camera={camera} />}
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
-              {items
+              {perfFurniture && items
                 .filter((i) => i.wall)
                 .map(({ slotId, item }) => (
                   <FurniturePreview
@@ -614,10 +635,10 @@ export function RoomView({
 
           {/* 바닥: 가구, 쪽지, 밥그릇, 고양이 */}
           <Animated.View style={[styles.layer, layer, floorStyle]} pointerEvents="box-none">
-            <Floors W={W} H={H} />
+            {perfRoomArt && <Floors W={W} H={H} />}
             {/* 러그·선반: 바닥 가구와 고양이보다 늘 뒤 */}
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
-              {behindAll.map(({ slotId, item }) => (
+              {perfFurniture && behindAll.map(({ slotId, item }) => (
                 <FurniturePreview
                   key={slotId}
                   item={item}
@@ -628,18 +649,36 @@ export function RoomView({
             </View>
 
             {/* 공부·명상 중에는 고양이만 밝아야 하므로 바닥 가구를 모두 불 끄기 아래에 */}
-            {dimmed && drawables.map((d) => d.node)}
+            {/* 원근: 바닥에 닿는 곳이 먼 것부터(zIndex 작은 것부터) 그려서 가까운 것이 먼 것을 가린다.
+                고양이는 그 사이에 끼어든다 (catOrderStyle). zIndex는 이 상자 안에서만 비교된다 */}
+            <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+            {perfFurniture && drawables.map((d, i) => (
+              <View key={d.key} style={[StyleSheet.absoluteFill, { zIndex: 2 * i }]} pointerEvents="none">
+                {d.node}
+              </View>
+            ))}
 
             {/* 불 끄기: 공부·명상 중에는 방이 어두워지고 고양이(와 책상)만 밝다 */}
-            <Animated.View style={[styles.dim, { width: worldW, height: H }, dimStyle]} pointerEvents="none" />
+            <Animated.View
+              style={[styles.dim, { width: worldW, height: H, zIndex: Z_TOP }, dimStyle]}
+              pointerEvents="none"
+            />
 
-            {atDesk !== null && <Desk W={W} H={H} desk={desk} cat={cat} mood={atDesk} seated={seated} />}
+            {atDesk !== null && (
+              <View style={[StyleSheet.absoluteFill, { zIndex: Z_TOP + 1 }]} pointerEvents="box-none">
+                <Desk W={W} H={H} desk={desk} cat={cat} mood={atDesk} seated={seated} />
+              </View>
+            )}
 
-            {meditating && breathLevel && <BreathCircle W={W} H={H} level={breathLevel} />}
+            {meditating && breathLevel && (
+              <View style={[StyleSheet.absoluteFill, { zIndex: Z_TOP + 1 }]} pointerEvents="none">
+                <BreathCircle W={W} H={H} level={breathLevel} />
+              </View>
+            )}
 
-            {/* 원근: 바닥에 닿는 곳이 먼 것부터 그려서 가까운 것이 먼 것을 가린다. 고양이도 그 사이에 */}
-            {!dimmed && drawables.slice(0, catIndex).map((d) => d.node)}
-
+            <Animated.View
+              style={[StyleSheet.absoluteFill, catOrderStyle, !perfCat && styles.perfHidden]}
+              pointerEvents="box-none">
             <RoomCat
               W={W}
               H={H}
@@ -675,7 +714,8 @@ export function RoomView({
               onBehavior={onCatBehavior}
             />
 
-            {!dimmed && drawables.slice(catIndex).map((d) => d.node)}
+            </Animated.View>
+            </View>
 
             {onNoteOpen && !decorating && !busy && (
               <View
@@ -741,7 +781,7 @@ export function RoomView({
           )}
 
           {/* 앞쪽 소품: 가장 빨리 움직인다 */}
-          {!decorating && !busy && (
+          {!decorating && !busy && perfFront && (
             <Animated.View style={[styles.layer, layer, frontStyle]} pointerEvents="none">
               {FOREGROUND_PROPS.map((p, i) => (
                 <View
@@ -839,14 +879,14 @@ function Desk({
   W: number;
   H: number;
   desk: StudyDesk;
-  cat: { furColor: string; pattern: string };
+  cat: { furColor: string; pattern: string; patternColor?: string; bodyType?: string };
   mood: Mood;
   seated: boolean;
 }) {
   const size = desk.size * W;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: desk.x * W - size / 2, top: desk.y * H - size }}>
-      <StudyScene furColor={cat.furColor} pattern={cat.pattern} mood={mood} size={size} showCat={seated} />
+      <StudyScene furColor={cat.furColor} pattern={cat.pattern} patternColor={cat.patternColor} bodyType={cat.bodyType} mood={mood} size={size} showCat={seated} />
     </View>
   );
 }
@@ -897,13 +937,10 @@ function Walls({ W, H, camera }: { W: number; H: number; camera: RoomCamera }) {
       ))}
       {ROOMS.map((r, i) =>
         r.images.wall ? (
-          <Image
-            key={r.id}
-            source={r.images.wall}
-            style={{ position: 'absolute', left: i * W, top: 0, width: W, height: H }}
-            contentFit="fill"
-            pointerEvents="none"
-          />
+          // 빈 곳을 잘라 낸 그림을 방 캔버스의 원래 자리에 놓는다
+          <View key={r.id} pointerEvents="none" style={{ position: 'absolute', left: i * W, top: 0, width: W, height: H }}>
+            <TrimmedImage art={r.images.wall} />
+          </View>
         ) : (
           <View
             key={r.id}
@@ -1017,13 +1054,10 @@ function Floors({ W, H }: { W: number; H: number }) {
     <>
       {ROOMS.map((r, i) =>
         r.images.floor ? (
-          <Image
-            key={r.id}
-            source={r.images.floor}
-            style={{ position: 'absolute', left: i * W, top: 0, width: W, height: H }}
-            contentFit="fill"
-            pointerEvents="none"
-          />
+          // 빈 곳을 잘라 낸 그림을 방 캔버스의 원래 자리에 놓는다
+          <View key={r.id} pointerEvents="none" style={{ position: 'absolute', left: i * W, top: 0, width: W, height: H }}>
+            <TrimmedImage art={r.images.floor} />
+          </View>
         ) : (
           <View
             key={r.id}
@@ -1070,7 +1104,7 @@ type RoomCatProps = {
   /** 고양이 발 위치 (긴 방 좌표). 방 화면이 카메라에 쓰려고 만들어 넘긴다 */
   fx: SharedValue<number>;
   fy: SharedValue<number>;
-  cat: { furColor: string; pattern: string };
+  cat: { furColor: string; pattern: string; patternColor?: string; bodyType?: string };
   mood: Mood;
   /** 캣타워·선반으로 올라가는 길 (밟고 가는 발판). null이면 내려온다 */
   perch: Point[] | null;
@@ -1384,6 +1418,8 @@ function RoomCat({
         <PettableCat
           furColor={cat.furColor}
           pattern={cat.pattern}
+          patternColor={cat.patternColor}
+          bodyType={cat.bodyType}
           mood={mood}
           size={size}
           onTap={() => {
@@ -1421,6 +1457,7 @@ function RoomCat({
 
 const styles = StyleSheet.create({
   roomClip: { overflow: 'hidden', backgroundColor: '#F6E9D7' },
+  perfHidden: { display: 'none' },
   ceiling: { position: 'absolute', justifyContent: 'flex-end' },
   ceilingShade: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(90,60,40,0.1)' },
   crown: { height: 10, backgroundColor: 'rgba(255,255,255,0.55)', borderTopWidth: 2, borderColor: 'rgba(90,60,40,0.18)' },

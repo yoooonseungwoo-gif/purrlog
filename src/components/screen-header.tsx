@@ -40,7 +40,7 @@ export function MyCatButton({ dark = false }: { dark?: boolean }) {
       accessibilityLabel="My Cat"
       hitSlop={6}
       style={({ pressed }) => [styles.catButton, dark && styles.catButtonDark, pressed && styles.pressed]}>
-      <CatView furColor={cat.furColor} pattern={cat.pattern} size={BUTTON * 1.15} style={styles.catFace} />
+      <CatView furColor={cat.furColor} pattern={cat.pattern} patternColor={cat.patternColor} bodyType={cat.bodyType} size={BUTTON * 1.15} style={styles.catFace} />
     </Pressable>
   );
 }
