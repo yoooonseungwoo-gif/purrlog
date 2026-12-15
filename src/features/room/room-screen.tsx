@@ -1,6 +1,7 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TreatsBadge } from '@/components/treats-badge';
@@ -26,6 +27,7 @@ import { useGameStore } from '@/store/game-store';
 
 import { CatMenu } from './cat-menu';
 import { FurniturePicker } from './furniture-picker';
+import { ImmersiveEdges, SystemBars, useEdgeSwipe, useImmersive } from './immersive';
 import { useRoomSheet } from './room-sheet';
 import {
   BreakOverlay,
@@ -81,6 +83,9 @@ function confirmGiveUp(message: string, onConfirm: () => void) {
 
 export function RoomScreen() {
   const insets = useSafeAreaInsets();
+  const immersive = useImmersive((s) => s.immersive);
+  // 위 상태바를 위로 밀면 숨긴다 (누르기는 그대로 된다)
+  const hudSwipe = useEdgeSwipe('up');
   const cat = useGameStore((s) => s.cat);
   const owned = useGameStore((s) => s.ownedFurniture);
   const placed = useGameStore((s) => s.placedFurniture);
@@ -266,6 +271,8 @@ export function RoomScreen() {
     useCallback(
       () => () => {
         if (useMeditation.getState().run) useMeditation.getState().stop('leave');
+        // 다른 화면(가게 등)에서는 메뉴가 보여야 돌아올 수 있다
+        useImmersive.getState().setImmersive(false);
       },
       [],
     ),
@@ -389,11 +396,13 @@ export function RoomScreen() {
           />
         )}
 
-        {/* 위: 한 줄 상태바 (이름·포만감 | Treats). 방 위에 겹쳐 띄운다 */}
+        {/* 위: 한 줄 상태바 (이름·포만감 | Treats). 방 위에 겹쳐 띄운다. 위로 밀면 전체 화면 */}
+        <GestureDetector gesture={hudSwipe}>
         <View
-          style={[styles.hud, { paddingTop: insets.top + 8 }, inActivity && styles.hidden]}
+          style={[styles.hud, { paddingTop: (immersive ? 0 : insets.top) + 8 }, inActivity && styles.hidden]}
           pointerEvents={inActivity ? 'none' : 'box-none'}
           onLayout={(e) => setHudHeight(e.nativeEvent.layout.height)}>
+          {!immersive && (
           <View style={styles.hudRow} pointerEvents="box-none">
             <Pressable
               style={styles.statusPill}
@@ -418,6 +427,7 @@ export function RoomScreen() {
             </Pressable>
             <TreatsBadge />
           </View>
+          )}
           {showDecorate && (
             <Text style={styles.hint}>
               {movingItem
@@ -428,6 +438,7 @@ export function RoomScreen() {
             </Text>
           )}
         </View>
+        </GestureDetector>
 
         <View style={[styles.toastSpot, { top: hudHeight + 36 }]} pointerEvents="box-none">
           <FactToast toast={toast} onDismiss={dismiss} />
@@ -494,6 +505,10 @@ export function RoomScreen() {
           </View>
         )}
       </View>
+
+      <SystemBars />
+      {/* 아래 끝 손잡이: 밀어서 메뉴 숨기기 / 끌어올려 다시 보기 */}
+      {!inActivity && <ImmersiveEdges />}
 
       {/* 오른쪽 아래: 고양이 얼굴 버튼 (친밀도 링, 누르면 메뉴) */}
       {!inActivity && (

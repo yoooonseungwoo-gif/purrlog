@@ -93,6 +93,12 @@ const OFFSCREEN_MARGIN = 10;
 
 type Placed = Partial<Record<SlotId, FurnitureId>>;
 
+/** 바닥 타일 안 + 버튼 크기: 타일 높이에 맞춰 16~28px */
+const plusSize = (tileH: number) => {
+  const d = Math.round(Math.min(28, Math.max(16, tileH * 0.85)));
+  return { width: d, height: d, borderRadius: d / 2 };
+};
+
 export type SelectedAction = 'rotate' | 'move' | 'remove';
 /** 고른 가구 메뉴 크기 (px) */
 const MENU = { width: 120, row: 34, gap: 6 } as const;
@@ -258,7 +264,7 @@ export function RoomView({
   // 포만감을 누르면 밥그릇 쪽으로
   const bowlSpot = foodBowlSpot(placed);
   useEffect(() => {
-    if (bowlFocus > 0 && bowlSpot) glideTo(bowlSpot.x * W + W * 0.15, { zoom: 1, y: H });
+    if (bowlFocus > 0 && bowlSpot) glideTo(bowlSpot.x * W + W * 0.15, { zoom: ROOM_CAMERA.homeZoom, y: H });
     // 누를 때마다 한 번만
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bowlFocus]);
@@ -301,9 +307,9 @@ export function RoomView({
     } else if (activity === 'meditate') {
       glideTo(MEDITATE_SPOT.x * W, { zoom: ROOM_ACTIVITY.zoomMeditate, y: MEDITATE_SPOT.y * H - catPx * 0.5 });
     } else if (activity === 'break') {
-      glideTo(((desk.rest.x + desk.x) / 2) * W, { zoom: 1 });
+      glideTo(((desk.rest.x + desk.x) / 2) * W, { zoom: ROOM_CAMERA.homeZoom });
     } else {
-      glideTo(camera.cx.get(), { zoom: 1 });
+      glideTo(camera.cx.get(), { zoom: ROOM_CAMERA.homeZoom });
     }
     // 하는 일이 바뀔 때만
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -449,8 +455,9 @@ export function RoomView({
                   accessibilityLabel={occupied ? `${slot.label}: ${placed[owner]}` : `Add to ${slot.label}`}
                   style={({ pressed }) => [StyleSheet.absoluteFill, styles.tileCenter, pressed && styles.pressed]}>
                   {(!occupied || fitsPending) && (
-                    <View style={styles.plus}>
-                      <Text style={styles.plusText}>+</Text>
+                    // 5×5 칸은 작아서 + 버튼도 타일 높이에 맞춘다
+                    <View style={[styles.plus, plusSize(h)]}>
+                      <Text style={[styles.plusText, { fontSize: plusSize(h).width * 0.7, lineHeight: plusSize(h).width * 0.8 }]}>+</Text>
                     </View>
                   )}
                 </Pressable>
@@ -878,6 +885,16 @@ function BreathCircle({ W, H, level }: { W: number; H: number; level: SharedValu
 function Walls({ W, H, camera }: { W: number; H: number; camera: RoomCamera }) {
   return (
     <>
+      {/* 천장: 줌 아웃하면 방 위쪽 너머가 보인다. 벽색 위에 살짝 어둡게, 아래에 몰딩 한 줄 */}
+      {ROOMS.map((r, i) => (
+        <View
+          key={`ceiling-${r.id}`}
+          pointerEvents="none"
+          style={[styles.ceiling, { left: i * W, top: -H, width: W + 1, height: H, backgroundColor: r.wallColor }]}>
+          <View style={styles.ceilingShade} />
+          <View style={styles.crown} />
+        </View>
+      ))}
       {ROOMS.map((r, i) =>
         r.images.wall ? (
           <Image
@@ -1404,6 +1421,9 @@ function RoomCat({
 
 const styles = StyleSheet.create({
   roomClip: { overflow: 'hidden', backgroundColor: '#F6E9D7' },
+  ceiling: { position: 'absolute', justifyContent: 'flex-end' },
+  ceilingShade: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(90,60,40,0.1)' },
+  crown: { height: 10, backgroundColor: 'rgba(255,255,255,0.55)', borderTopWidth: 2, borderColor: 'rgba(90,60,40,0.18)' },
   hidden: { opacity: 0 },
   bowlMenu: { position: 'absolute', alignItems: 'center' },
   dim: { position: 'absolute', left: 0, top: 0, backgroundColor: '#14122A' },

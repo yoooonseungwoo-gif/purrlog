@@ -22,8 +22,11 @@ import { HOME_ROOM, ROOM_COUNT } from './room-layout';
 // 카메라·패럴랙스 수치
 // ───────────────────────────────────────────────
 export const ROOM_CAMERA = {
-  minZoom: 1,
+  /** 줌 아웃 한계: 1보다 작으면 방 위쪽 너머(천장)가 보인다 */
+  minZoom: 0.7,
   maxZoom: 2.5,
+  /** 평소 배율 (처음 볼 때, 공부·명상이 끝나고 돌아올 때) */
+  homeZoom: 0.82,
   /** 손을 놓은 뒤 미끄러짐이 줄어드는 정도 (1에 가까울수록 오래 미끄러진다) */
   deceleration: 0.996,
   /** 이만큼(px) 움직여야 드래그로 본다 (고양이 쓰다듬기·탭과 헷갈리지 않게) */
@@ -64,8 +67,9 @@ function bounds(W: number, H: number, VW: number, VH: number, z: number) {
   return {
     minX: halfW,
     maxX: Math.max(halfW, ROOM_COUNT * W - halfW),
-    minY: halfH,
-    maxY: Math.max(halfH, H - halfH),
+    // 방이 창보다 낮으면(줌 아웃) 바닥을 화면 아래에 붙이고, 위로 천장이 보이게
+    minY: halfH * 2 >= H ? H - halfH : halfH,
+    maxY: H - halfH,
   };
 }
 
@@ -74,8 +78,8 @@ export function useRoomCamera(W: number, H: number, VW: number, VH: number, lock
   const refX = (HOME_ROOM + 0.5) * W;
   const cx = useSharedValue(refX);
   // 창이 방보다 낮으면(넓은 화면) 바닥 쪽을 보여 준다
-  const cy = useSharedValue(Math.max(VH / 2, H - VH / 2));
-  const z = useSharedValue(1);
+  const z = useSharedValue<number>(ROOM_CAMERA.homeZoom);
+  const cy = useSharedValue(bounds(W, H, VW, VH, ROOM_CAMERA.homeZoom).minY);
 
   const pan = usePanGesture({
     // 공부·명상 중에는 방을 움직이지 않는다

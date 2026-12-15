@@ -21,6 +21,7 @@ import {
   nextRotation,
   occupancy,
   ROOM_SLOTS,
+  type Rotation,
   ROTATIONS,
   type Rotations,
   STARTER_DESK_SLOT,
@@ -267,6 +268,15 @@ const FLOOR_SLOT_RENAMES: Record<string, string> = {
   'kitchen:floor': 'kitchen:middle_right',
   'kitchen:front': 'kitchen:front_center',
 };
+
+/** 저장 v6~v8의 바닥 3×3 칸 이름 → v9 (바닥 5×5 칸). 줄은 0·2·4, 칸은 0·2·4로 */
+function grid3to5(id: string): string {
+  const m = /^(\w+):(back|middle|front)_(left|center|right)$/.exec(id);
+  if (!m) return id;
+  const row = { back: 0, middle: 2, front: 4 }[m[2] as 'back' | 'middle' | 'front'];
+  const col = { left: 0, center: 2, right: 4 }[m[3] as 'left' | 'center' | 'right'];
+  return `${m[1]}:r${row}_c${col}`;
+}
 
 /** 저장 v3까지의 자리 이름 → v4 ('방 id:자리 id') */
 const LEGACY_SLOT_IDS: Record<string, string> = {
@@ -637,7 +647,7 @@ export const useGameStore = create<GameState>()(
     },
     {
       name: 'purrlog-game',
-      version: 8,
+      version: 9,
       migrate: (persisted, version) => {
         const data = persisted as GameData;
         // v1: 털색이 'orange' 같은 자유 문자열이었음 → 정의된 id로 맞춘다
@@ -654,10 +664,23 @@ export const useGameStore = create<GameState>()(
           const next: Partial<Record<SlotId, FurnitureId>> = {};
           for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
             const v4 = version < 4 ? (LEGACY_SLOT_IDS[old] ?? old) : old;
-            const id = FLOOR_SLOT_RENAMES[v4] ?? v4;
+            const id = grid3to5(FLOOR_SLOT_RENAMES[v4] ?? v4);
             if (isSlotId(id)) next[id] = item;
           }
           data.placedFurniture = next;
+        } else if (version < 9 && data?.placedFurniture) {
+          // v9: 바닥 3×3 칸 이름 → 5×5 칸 (아래에서 큰 가구 자리를 다시 맞춘다)
+          const next: Partial<Record<SlotId, FurnitureId>> = {};
+          const rots: Rotations = {};
+          for (const [old, item] of Object.entries(data.placedFurniture as Record<string, FurnitureId>)) {
+            const id = grid3to5(old);
+            if (!isSlotId(id)) continue;
+            next[id] = item;
+            const rot = (data.furnitureRotation as Record<string, Rotation> | undefined)?.[old];
+            if (rot) rots[id] = rot;
+          }
+          data.placedFurniture = next;
+          data.furnitureRotation = rots;
         }
         // v5: 고정 공부 책상이 Desk 가구가 됐다. 하나도 없으면 하나 주고 침실에 놓는다
         if (version < 5 && data) {
@@ -678,36 +701,40 @@ export const useGameStore = create<GameState>()(
           const placed: Partial<Record<SlotId, FurnitureId>> = data.placedFurniture ?? {};
           if (!owned.includes('food_bowl')) {
             data.ownedFurniture = [...owned, 'food_bowl'];
-            const free = (['living:front_left', ...(Object.keys(ROOM_SLOTS) as SlotId[])] as SlotId[]).find(
+            const free = (['living:r4_c0', ...(Object.keys(ROOM_SLOTS) as SlotId[])] as SlotId[]).find(
               (id) => isSlotId(id) && !placed[id] && ROOM_SLOTS[id].kind === 'floor' && !ROOM_SLOTS[id].flat,
             );
             if (free) data.placedFurniture = { ...placed, [free]: 'food_bowl' };
           }
         }
-        // v8: 큰 가구(침대·책상·소파·식탁)가 두 칸을 차지한다. 들어갈 자리로 옮기고, 자리가 없으면 뺀다
-        if (version < 8 && data?.placedFurniture) {
+        // v8·v9: 큰 가구(침대·책상·소파·식탁)가 여러 칸을 차지한다. 방향을 지키며 들어갈 자리로 옮기고, 자리가 없으면 뺀다
+        if (version < 9 && data?.placedFurniture) {
           const placed: Partial<Record<SlotId, FurnitureId>> = { ...data.placedFurniture };
-          data.furnitureRotation = {};
+          const rots: Rotations = { ...(version < 8 ? {} : (data.furnitureRotation ?? {})) };
           for (const [anchor, id] of Object.entries(placed) as [SlotId, FurnitureId][]) {
             const item = furnitureById(id);
-            if (!item || (item.cells ?? 1) === 1) continue;
+            if (!item?.foot) continue;
+            const rot = rots[anchor] ?? 0;
             delete placed[anchor];
-            const occ = occupancy(placed, {});
+            delete rots[anchor];
+            const occ = occupancy(placed, rots);
             const free = (cell: SlotId) => !occ.has(cell);
             const room = anchor.split(':')[0];
+            const order = [rot, ...ROTATIONS.filter((r) => r !== rot)];
             const fit =
-              fitAt(anchor, item, [0, 90], free) ??
+              fitAt(anchor, item, order, free) ??
               (Object.keys(ROOM_SLOTS) as SlotId[])
                 .filter((cell) => cell.startsWith(`${room}:`))
-                .map((cell) => fitAt(cell, item, [0], free))
+                .map((cell) => fitAt(cell, item, order, free))
                 .find((f) => f !== null) ??
               null;
             if (fit) {
               placed[fit.anchor] = id;
-              if (fit.rot) data.furnitureRotation[fit.anchor] = fit.rot;
+              if (fit.rot) rots[fit.anchor] = fit.rot;
             }
           }
           data.placedFurniture = placed;
+          data.furnitureRotation = rots;
         }
         return data;
       },

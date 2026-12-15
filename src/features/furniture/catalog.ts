@@ -23,8 +23,8 @@ export type Furniture = {
   stretch?: boolean;
   /** 캣타워·선반: 고양이가 앉는 자리 (가구 상자 안의 비율 위치, 고양이 발 위치) */
   perch?: { x: number; y: number };
-  /** 바닥에서 차지하는 칸 수. 2면 가로 두 칸 (90도 돌리면 앞뒤 두 칸) */
-  cells?: 1 | 2;
+  /** 바닥에서 차지하는 칸 수: 가로 w × 앞뒤 d (90도 돌리면 바뀐다). 없으면 1×1 */
+  foot?: { w: number; d: number };
   /**
    * 옆모습 그림 (90도·270도로 돌렸을 때). 앞모습과 같은 캔버스 크기에 가운데 맞춰 그린다
    * (그래야 같은 상자에 넣었을 때 크기·바닥 높이가 앞모습과 같다). 없으면 앞모습을 좁혀 그린다
@@ -87,15 +87,15 @@ export const FURNITURE: readonly Furniture[] = [
     perch: { x: 0.5, y: 0.1 },
   },
   // 사람이 쓰는 가구. 큰 가구는 자리보다 넓게 (size.w > 1) 그려진다
-  { id: 'bed', name: 'Bed', slot: 'floor', cells: 2, image: require('@/assets/furniture/furniture_bed.png'), sideImage: require('@/assets/furniture/furniture_bed_side.png'), placeholderColor: '#9DB4D3', size: { w: 1.8, h: 0.72 } },
-  { id: 'sofa', name: 'Sofa', slot: 'floor', cells: 2, image: require('@/assets/furniture/furniture_sofa.png'), sideImage: require('@/assets/furniture/furniture_sofa_side.png'), placeholderColor: '#7FA7A0', size: { w: 1.65, h: 0.54 } },
+  { id: 'bed', name: 'Bed', slot: 'floor', foot: { w: 3, d: 2 }, image: require('@/assets/furniture/furniture_bed.png'), sideImage: require('@/assets/furniture/furniture_bed_side.png'), placeholderColor: '#9DB4D3', size: { w: 1.8, h: 0.72 } },
+  { id: 'sofa', name: 'Sofa', slot: 'floor', foot: { w: 3, d: 1 }, image: require('@/assets/furniture/furniture_sofa.png'), sideImage: require('@/assets/furniture/furniture_sofa_side.png'), placeholderColor: '#7FA7A0', size: { w: 1.65, h: 0.54 } },
   { id: 'tv', name: 'TV', slot: 'floor', image: require('@/assets/furniture/furniture_tv.png'), sideImage: require('@/assets/furniture/furniture_tv_side.png'), placeholderColor: '#3B3F4A', size: { w: 1, h: 0.59 } },
   // 공부 책상: 공부할 때 고양이가 여기 앉는다. 그림은 공부 장면(StudyScene)의 책상을 그대로 쓴다. 처음에 하나 준다
-  { id: 'desk', name: 'Desk', slot: 'floor', cells: 2, image: null, sideImage: require('@/assets/furniture/furniture_desk_side.png'), placeholderColor: '#C08A5B', size: { w: 1.65, h: 0.97 } },
+  { id: 'desk', name: 'Desk', slot: 'floor', foot: { w: 3, d: 1 }, image: null, sideImage: require('@/assets/furniture/furniture_desk_side.png'), placeholderColor: '#C08A5B', size: { w: 1.65, h: 0.97 } },
   { id: 'bookshelf', name: 'Bookshelf', slot: 'floor', image: require('@/assets/furniture/furniture_bookshelf.png'), sideImage: require('@/assets/furniture/furniture_bookshelf_side.png'), placeholderColor: '#B98252', size: { w: 0.76, h: 0.72 } },
   { id: 'floor_lamp', name: 'Floor Lamp', slot: 'floor', image: require('@/assets/furniture/furniture_floor_lamp.png'), sideImage: require('@/assets/furniture/furniture_floor_lamp.png'), placeholderColor: '#F6C94B', size: { w: 0.47, h: 0.83 } },
   { id: 'fridge', name: 'Fridge', slot: 'floor', image: require('@/assets/furniture/furniture_fridge.png'), sideImage: require('@/assets/furniture/furniture_fridge_side.png'), placeholderColor: '#E8EEF2', size: { w: 0.76, h: 0.86 } },
-  { id: 'dining_table', name: 'Dining Table', slot: 'floor', cells: 2, image: require('@/assets/furniture/furniture_dining_table.png'), sideImage: require('@/assets/furniture/furniture_dining_table_side.png'), placeholderColor: '#B98252', size: { w: 1.47, h: 0.62 } },
+  { id: 'dining_table', name: 'Dining Table', slot: 'floor', foot: { w: 3, d: 2 }, image: require('@/assets/furniture/furniture_dining_table.png'), sideImage: require('@/assets/furniture/furniture_dining_table_side.png'), placeholderColor: '#B98252', size: { w: 1.47, h: 0.62 } },
   { id: 'wall_clock', name: 'Wall Clock', slot: 'wall', image: require('@/assets/furniture/furniture_wall_clock.png'), placeholderColor: '#FFFDF6', size: { w: 0.6, h: 0.72 } },
   { id: 'poster', name: 'Poster', slot: 'wall', image: require('@/assets/furniture/furniture_poster.png'), placeholderColor: '#FCEFD8', size: { w: 0.6, h: 0.96 } },
 ];

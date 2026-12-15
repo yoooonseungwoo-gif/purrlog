@@ -110,87 +110,101 @@ const shelf = (label: string, cx: number, perchY: number, w: number): SlotDef =>
   h: SHELF_BOX.above + SHELF_BOX.below,
 });
 
+/** 바닥이 시작되는 높이 (아래쪽 방 기준). 벽과 바닥의 경계 */
+const FLOOR_TOP_BASE = 0.703;
+
 /**
  * 바닥 자리. cx: 가운데 x, bottom: 가구가 닿는 바닥 높이 (아래쪽 방 기준).
- * 멀수록 작게: 벽에 붙은 자리 0.8 → 방 중간 1 → 화면에 가까운 자리 1.15.
  * 모든 바닥 자리가 같은 기본 상자를 쓰므로 같은 가구는 어느 자리에서나 같은 크기다 (원근만 다르다)
  */
 const FLOOR_BOX = { w: 0.34, h: 0.359 };
-/** 줄마다 가구 아랫면 높이 (아래쪽 방 기준) */
-const ROW_BOTTOM = { back: 0.78, middle: 0.89, front: 1 } as const;
+
 /**
- * 줄마다 가구 크기: 벽 쪽·중간 줄은 고양이 원근(depthAt)을 그대로 따른다 (중간 줄 = 1).
- * 앞줄은 고양이 원근대로면 1.45배라 옆 칸까지 덮어서, 조금만 크게 둔다
+ * 바닥 5×5 칸: 줄 r0(벽 쪽) ~ r4(화면 쪽) × 칸 c0(왼쪽) ~ c4(오른쪽).
+ * 자리 id는 'r<줄>_c<칸>' (예: r0_c2 = 벽 쪽 가운데). 세 방 모두 같은 칸을 쓴다.
+ * 꾸미기 때는 바닥에 눕힌 타일로 보인다: 안쪽일수록 좁아지는 사다리꼴 격자 (원근)
  */
-const rowScale = (row: keyof typeof ROW_BOTTOM) => depthAt(by(ROW_BOTTOM[row])) / depthAt(by(ROW_BOTTOM.middle));
-export const DEPTH = {
-  back: { bottom: ROW_BOTTOM.back, scale: rowScale('back') },
-  middle: { bottom: ROW_BOTTOM.middle, scale: 1 },
-  front: { bottom: ROW_BOTTOM.front, scale: 1.15 },
-};
-const floor = (label: string, cx: number, depth: keyof typeof DEPTH): SlotDef => {
-  const { bottom, scale } = DEPTH[depth];
+export const FLOOR_GRID = {
+  rows: 5,
+  cols: 5,
+  /** 줄 높이 비율 (벽 쪽 → 화면 쪽). 가까울수록 두껍게 (원근) */
+  rowWeights: [0.8, 0.9, 1, 1.1, 1.2],
+  /** 격자 절반 너비 (방 너비 대비): 맨 안쪽 → 맨 앞 */
+  halfTop: 0.42,
+  halfBottom: 0.5,
+  /** 타일 사이 틈 (방 너비 / 아래쪽 방 높이 대비) */
+  gapX: 0.006,
+  gapY: 0.004,
+  /** 가구 아랫면: 줄 아래쪽 경계보다 이만큼 위 (맨 앞줄은 화면 끝) */
+  bottomInset: 0.008,
+  /** 화면 쪽 줄의 가구 크기 상한 (고양이 원근대로면 너무 커서 옆 칸을 다 덮는다) */
+  maxScale: 1.15,
+} as const;
+
+/** 줄 경계 높이 (아래쪽 방 기준): rows + 1개 */
+const ROW_EDGES = (() => {
+  const total = FLOOR_GRID.rowWeights.reduce((a, b) => a + b, 0);
+  const edges = [FLOOR_TOP_BASE];
+  for (const w of FLOOR_GRID.rowWeights) edges.push(edges.at(-1)! + ((1 - FLOOR_TOP_BASE) * w) / total);
+  edges[edges.length - 1] = 1;
+  return edges;
+})();
+/** 줄마다 가구 아랫면 높이 (아래쪽 방 기준) */
+const rowBottom = (r: number) => (r === FLOOR_GRID.rows - 1 ? 1 : ROW_EDGES[r + 1] - FLOOR_GRID.bottomInset);
+/** 가구 크기 1 기준 높이: 예전 3×3의 가운데 줄 */
+const MIDDLE_BOTTOM = 0.89;
+/** 줄마다 가구 크기: 고양이 원근(depthAt)을 그대로 따른다. 화면 쪽은 maxScale까지만 */
+const rowScale = (r: number) =>
+  Math.min(FLOOR_GRID.maxScale, depthAt(by(rowBottom(r))) / depthAt(by(MIDDLE_BOTTOM)));
+
+const floor = (label: string, cx: number, r: number): SlotDef => {
+  const scale = rowScale(r);
   const w = FLOOR_BOX.w * scale;
   const h = FLOOR_BOX.h * scale;
   return {
     label,
     kind: 'floor',
-    front: depth === 'front',
+    front: r === FLOOR_GRID.rows - 1,
     x: cx - w / 2,
-    y: bottom - h,
+    y: rowBottom(r) - h,
     w,
     h,
   };
 };
 
-/** 바닥이 시작되는 높이 (아래쪽 방 기준). 벽과 바닥의 경계 */
-const FLOOR_TOP_BASE = 0.703;
-
-/**
- * 바닥 3×3 칸: 벽 쪽(back) · 중간(middle) · 화면에 가까운 쪽(front) × 왼쪽 · 가운데 · 오른쪽.
- * 자리 id는 '<깊이>_<가로>' (예: back_left, front_center). 세 방 모두 같은 칸을 쓴다.
- * 꾸미기 때는 바닥에 눕힌 타일로 보인다: 안쪽일수록 좁아지는 사다리꼴 격자 (원근)
- */
-export const FLOOR_TILES = {
-  /** 줄마다 위·아래 높이 (아래쪽 방 기준). 가구 아랫면(DEPTH.bottom)이 그 줄 안에 온다 */
-  rows: { back: [FLOOR_TOP_BASE, 0.79], middle: [0.79, 0.9], front: [0.9, 1] },
-  /** 격자 절반 너비 (방 너비 대비): 맨 안쪽 → 맨 앞 */
-  halfTop: 0.42,
-  halfBottom: 0.5,
-  /** 타일 사이 틈 (방 너비 / 아래쪽 방 높이 대비) */
-  gapX: 0.008,
-  gapY: 0.006,
-} as const;
 /** 바닥 높이 y(아래쪽 방 기준)에서 격자의 절반 너비 */
 const tileHalfAt = (y: number) =>
-  FLOOR_TILES.halfTop + ((FLOOR_TILES.halfBottom - FLOOR_TILES.halfTop) * (y - FLOOR_TOP_BASE)) / (1 - FLOOR_TOP_BASE);
-/** 칸의 왼쪽·오른쪽 경계 (절반 너비 대비, -1 = 격자 왼쪽 끝) */
-const COLUMN_EDGES = { left: [-1, -1 / 3], center: [-1 / 3, 1 / 3], right: [1 / 3, 1] } as const;
-const COLUMN_LABEL = { left: 'left', center: 'center', right: 'right' } as const;
-const DEPTH_LABEL = { back: 'by the wall', middle: 'middle', front: 'front' } as const;
-const floorGrid = (room: string): Record<string, SlotDef> =>
-  Object.fromEntries(
-    (Object.keys(DEPTH) as (keyof typeof DEPTH)[]).flatMap((depth) =>
-      (Object.keys(COLUMN_EDGES) as (keyof typeof COLUMN_EDGES)[]).map((col) => {
-        const [a, b] = COLUMN_EDGES[col];
-        const [top, bottom] = FLOOR_TILES.rows[depth];
-        const { gapX: gx, gapY: gy } = FLOOR_TILES;
-        const edge = (k: number, y: number) => 0.5 + k * tileHalfAt(y);
-        // 가구는 타일 가운데 줄에 맞춰 놓인다 (안쪽일수록 가운데로 모인다)
-        const cx = edge((a + b) / 2, DEPTH[depth].bottom);
-        const def = floor(`${room} ${DEPTH_LABEL[depth]} ${COLUMN_LABEL[col]}`, cx, depth);
-        const tile = [
-          { x: edge(a, top) + gx, y: top + gy },
-          { x: edge(b, top) - gx, y: top + gy },
-          { x: edge(b, bottom) - gx, y: bottom - gy },
-          { x: edge(a, bottom) + gx, y: bottom - gy },
-        ];
-        return [`${depth}_${col}`, { ...def, tile }];
-      }),
-    ),
-  );
-/** 러그 버튼 자리: 중간 줄과 앞 줄, 가운데 칸과 오른쪽 칸이 만나는 곳 */
-const RUG_HANDLE = { x: 0.5 + tileHalfAt(0.9) / 3, y: 0.9 };
+  FLOOR_GRID.halfTop + ((FLOOR_GRID.halfBottom - FLOOR_GRID.halfTop) * (y - FLOOR_TOP_BASE)) / (1 - FLOOR_TOP_BASE);
+/** 칸 경계 (절반 너비 대비, -1 = 격자 왼쪽 끝) */
+const colEdge = (c: number) => -1 + (2 * c) / FLOOR_GRID.cols;
+
+export const gridSlotKey = (r: number, c: number) => `r${r}_c${c}`;
+
+const floorGrid = (room: string): Record<string, SlotDef> => {
+  const out: Record<string, SlotDef> = {};
+  const { gapX: gx, gapY: gy } = FLOOR_GRID;
+  const edge = (k: number, y: number) => 0.5 + k * tileHalfAt(y);
+  for (let r = 0; r < FLOOR_GRID.rows; r++) {
+    const top = ROW_EDGES[r];
+    const bottom = ROW_EDGES[r + 1];
+    for (let c = 0; c < FLOOR_GRID.cols; c++) {
+      const a = colEdge(c);
+      const b = colEdge(c + 1);
+      // 가구는 타일 가운데 줄에 맞춰 놓인다 (안쪽일수록 가운데로 모인다)
+      const def = floor(`${room} row ${r + 1} spot ${c + 1}`, edge((a + b) / 2, rowBottom(r)), r);
+      const tile = [
+        { x: edge(a, top) + gx, y: top + gy },
+        { x: edge(b, top) - gx, y: top + gy },
+        { x: edge(b, bottom) - gx, y: bottom - gy },
+        { x: edge(a, bottom) + gx, y: bottom - gy },
+      ];
+      out[gridSlotKey(r, c)] = { ...def, tile };
+    }
+  }
+  return out;
+};
+/** 러그 버튼 자리: 앞에서 둘째 줄 경계와 가운데 오른쪽 칸 경계가 만나는 곳 */
+const RUG_HANDLE = { x: 0.5 + colEdge(3) * tileHalfAt(ROW_EDGES[4]), y: ROW_EDGES[4] };
 
 /** 벽에 거는 자리. cx: 가운데 x, top: 위쪽 높이 (아래쪽 방 기준, 음수 = 높은 벽) */
 const WALL_BOX = { w: 0.3, h: 0.156 };
@@ -456,33 +470,35 @@ export const isMirrored = (rot: Rotation) => rot === 180 || rot === 270;
 /** 돌릴 수 있는 가구: 바닥 가구 (러그·밥그릇 제외) */
 export const isRotatable = (item: Furniture) => item.slot === 'floor' && !item.flat && item.id !== 'food_bowl';
 
-/** 옆모습 그림이 없을 때 앞모습을 좁히는 비율, 두 칸 가구를 앞뒤로 놓았을 때 너비 (한 칸 상자 대비) */
-const SIDEWAYS = { squeeze: 0.6, deepWidth: 0.9 } as const;
+/** 옆모습 그림이 없을 때 앞모습을 좁히는 비율 */
+const SIDEWAYS_SQUEEZE = 0.6;
 
-const ROW_IDS = ['back', 'middle', 'front'] as const;
-const COL_IDS = ['left', 'center', 'right'] as const;
 type GridPos = { room: RoomId; row: number; col: number };
 
-/** 바닥 3×3 칸의 위치. 바닥 칸이 아니면 null */
+/** 바닥 칸의 위치. 바닥 칸이 아니면 null */
 function gridPos(slot: SlotId): GridPos | null {
   if (!ROOM_SLOTS[slot]?.tile) return null;
-  const [room, rest] = slot.split(':') as [RoomId, string];
-  const [r, c] = rest.split('_');
-  const row = (ROW_IDS as readonly string[]).indexOf(r);
-  const col = (COL_IDS as readonly string[]).indexOf(c);
-  return row >= 0 && col >= 0 ? { room, row, col } : null;
+  const m = /^(\w+):r(\d+)_c(\d+)$/.exec(slot);
+  return m ? { room: m[1] as RoomId, row: Number(m[2]), col: Number(m[3]) } : null;
 }
-const gridSlot = (room: RoomId, row: number, col: number): SlotId => `${room}:${ROW_IDS[row]}_${COL_IDS[col]}`;
+const gridSlot = (room: RoomId, row: number, col: number): SlotId => `${room}:${gridSlotKey(row, col)}`;
 
-/** 가구가 차지하는 칸. 첫 칸이 기준 자리 (가로면 왼쪽, 앞뒤면 안쪽). 방 밖으로 나가면 null */
+/** 차지하는 칸 수 (가로 × 앞뒤). 90·270도로 돌리면 바뀐다 */
+export function footSize(item: Furniture, rot: Rotation): { w: number; d: number } {
+  const f = item.foot ?? { w: 1, d: 1 };
+  return isSideways(rot) ? { w: f.d, d: f.w } : f;
+}
+
+/** 가구가 차지하는 칸. 첫 칸이 기준 자리 (가장 안쪽 줄의 왼쪽 칸). 방 밖으로 나가면 null */
 export function footprint(anchor: SlotId, item: Furniture, rot: Rotation): SlotId[] | null {
-  if ((item.cells ?? 1) === 1) return [anchor];
+  const { w, d } = footSize(item, rot);
+  if (w === 1 && d === 1) return [anchor];
   const g = gridPos(anchor);
   if (!g) return null;
-  const row = g.row + (isSideways(rot) ? 1 : 0);
-  const col = g.col + (isSideways(rot) ? 0 : 1);
-  if (row > 2 || col > 2) return null;
-  return [anchor, gridSlot(g.room, row, col)];
+  if (g.row + d > FLOOR_GRID.rows || g.col + w > FLOOR_GRID.cols) return null;
+  const cells: SlotId[] = [];
+  for (let r = g.row; r < g.row + d; r++) for (let c = g.col; c < g.col + w; c++) cells.push(gridSlot(g.room, r, c));
+  return cells;
 }
 
 /** 칸 → 그 칸을 차지한 가구의 기준 자리 */
@@ -510,16 +526,21 @@ export function fitAt(
   if (!slot || !fitsSlot(item, slot)) return null;
   const g = gridPos(tapped);
   for (const rot of rots) {
-    if ((item.cells ?? 1) === 1 || !g) {
+    const { w, d } = footSize(item, rot);
+    if ((w === 1 && d === 1) || !g) {
       if (free(tapped)) return { anchor: tapped, rot };
       continue;
     }
-    const tries = isSideways(rot)
-      ? [gridSlot(g.room, g.row, g.col), g.row > 0 ? gridSlot(g.room, g.row - 1, g.col) : null]
-      : [gridSlot(g.room, g.row, g.col), g.col > 0 ? gridSlot(g.room, g.row, g.col - 1) : null];
-    for (const anchor of tries) {
-      const fp = anchor && footprint(anchor, item, rot);
-      if (anchor && fp && fp.every(free)) return { anchor, rot };
+    // 누른 칸이 들어가는 기준 자리 중, 누른 칸이 가장 왼쪽·안쪽에 가까운 것부터
+    for (let dr = 0; dr < d; dr++) {
+      for (let dc = 0; dc < w; dc++) {
+        const row = g.row - dr;
+        const col = g.col - dc;
+        if (row < 0 || col < 0) continue;
+        const anchor = gridSlot(g.room, row, col);
+        const fp = footprint(anchor, item, rot);
+        if (fp && fp.every(free)) return { anchor, rot };
+      }
     }
   }
   return null;
@@ -541,30 +562,19 @@ export function nextRotation(anchor: SlotId, placed: Placed, rotations: Rotation
   return null;
 }
 
-/** 놓인 가구가 그려지는 상자 (긴 방 좌표). 두 칸 가구는 두 칸에 걸쳐, 옆으로 돌리면 좁게 */
+/**
+ * 놓인 가구가 그려지는 상자 (긴 방 좌표). 여러 칸 가구는 차지한 칸 중 가장 앞줄에 서서 그 칸들 가운데에.
+ * 옆모습 그림은 앞모습과 같은 캔버스라 같은 상자에 넣는다. 그림이 없으면 좁혀 그린다
+ */
 export function placedBox(anchor: SlotId, item: Furniture, rot: Rotation = 0): Box {
-  const slot = ROOM_SLOTS[anchor];
-  const base = itemBox(slot, item);
-  const fp = footprint(anchor, item, rot);
+  const fp = footprint(anchor, item, rot) ?? [anchor];
+  const frontRow = Math.max(...fp.map((s) => gridPos(s)?.row ?? 0));
+  const front = fp.filter((s) => (gridPos(s)?.row ?? 0) === frontRow);
   const center = (s: SlotId) => slotBox(ROOM_SLOTS[s]).x + slotBox(ROOM_SLOTS[s]).w / 2;
-  if (fp && fp.length === 2) {
-    if (!isSideways(rot)) {
-      // 가로 두 칸: 두 칸 가운데에
-      const cx = (center(fp[0]) + center(fp[1])) / 2;
-      return { ...base, x: cx - base.w / 2 };
-    }
-    // 앞뒤 두 칸: 앞 칸에 선다. 옆모습 그림은 앞모습과 같은 캔버스라 같은 상자에 그대로 넣는다
-    const front = itemBox(ROOM_SLOTS[fp[1]], item);
-    if (item.sideImage) return front;
-    // 옆모습 그림이 없으면 너비 한 칸으로 눌러 그린다
-    const w = slotBox(ROOM_SLOTS[fp[1]]).w * SIDEWAYS.deepWidth;
-    return { x: center(fp[1]) - w / 2, y: front.y, w, h: front.h };
-  }
-  if (isSideways(rot) && !item.sideImage) {
-    const w = base.w * SIDEWAYS.squeeze;
-    return { ...base, x: base.x + (base.w - w) / 2, w };
-  }
-  return base;
+  const cx = front.reduce((sum, s) => sum + center(s), 0) / front.length;
+  const base = itemBox(ROOM_SLOTS[front[0]], item);
+  const w = isSideways(rot) && !item.sideImage ? base.w * SIDEWAYS_SQUEEZE : base.w;
+  return { ...base, x: cx - w / 2, w };
 }
 
 /** 캣타워·선반 위 고양이 발 위치 (긴 방 좌표). 올라앉을 수 없는 가구면 null */
@@ -600,7 +610,7 @@ export function foodBowlSpot(placed: Partial<Record<SlotId, FurnitureId>>): Food
 }
 
 /** 처음 책상을 놓아 주는 자리 */
-export const STARTER_DESK_SLOT: SlotId = 'bedroom:middle_center';
+export const STARTER_DESK_SLOT: SlotId = 'bedroom:r2_c1';
 
 /**
  * 공부 책상: 방에 놓인 Desk 가구 (여러 개면 왼쪽 방부터 첫 번째).
